@@ -83,6 +83,16 @@ repo's own CLAUDE.md overrides it.
   write each paragraph/bullet as one continuous line and let the
   renderer (GitHub, terminal, etc.) soft-wrap it — hard-wrapped text
   looks broken when rendered at a different width.
+- **When changing code owned or primarily maintained by others, make the
+  smallest viable diff.** Preserve the surrounding design and local style;
+  avoid opportunistic refactors, renames, formatting churn, new abstractions,
+  or unrelated dependency/config changes. If a broader cleanup is genuinely
+  required, separate it from the functional change or ask before expanding
+  scope. Give these PRs an especially clear description: state the concrete
+  problem, why this narrow change is necessary, what is intentionally out of
+  scope or unchanged, who/what it can affect, and how it was validated. The
+  goal is reviewer confidence through precision and clarity, not a longer
+  description.
 - **Before submitting (opening or pushing) any code**, in this order:
   1. Verify build succeeds (e.g. `bzl build`/`go build`, or the repo's
      equivalent), the relevant tests pass (e.g. `bzl test`/`go test` for
