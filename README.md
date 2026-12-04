@@ -33,6 +33,7 @@ tracked as git submodules (see `.gitmodules`) rather than vendored.
 | Window management | [i3status-rust](https://github.com/greshake/i3status-rust) | `i3status-rust/` |
 | Window management | [tmux](https://github.com/tmux/tmux) | `tmux/` |
 | AI tools | [Claude Code](https://claude.com/product/claude-code) | `claude/` |
+| AI tools | [Pi](https://github.com/badlogic/pi-mono) skills | `agents/` (see [agents/README.md](agents/README.md)) |
 | Automation | Startup/shutdown helper scripts | `scripts/` (see [scripts/README.md](scripts/README.md)) |
 
 ## Installation
@@ -46,6 +47,8 @@ git clone --recurse-submodules git@github.com:al3xhh/dev.git ~/Documents/dev
 ln -s ~/Documents/dev/tmux/.tmux.conf ~/.tmux.conf
 ln -s ~/Documents/dev/zsh/.zshrc ~/.zshrc
 ln -s ~/Documents/dev/claude/CLAUDE.md ~/.claude/CLAUDE.md
+mkdir -p ~/.agents/skills
+ln -s ~/Documents/dev/agents/skills/pr-autopilot ~/.agents/skills/pr-autopilot
 # ...repeat per tool
 ```
 

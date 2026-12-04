@@ -1,0 +1,92 @@
+---
+name: pr-autopilot
+description: "Runs a user-owned GitHub pull request toward technical PASS in a background worker under one explicitly approved authorization contract. Use only when the user explicitly invokes PR Autopilot for a specific pull request."
+disable-model-invocation: true
+compatibility: "Requires Python 3.10+, POSIX, and Pi with pi-subagents 0.90.0+ exposing subagent and contact_supervisor."
+---
+
+# PR Autopilot
+
+Drive one existing GitHub pull request to a technical PASS with minimal routine user involvement. Never merge the pull request.
+
+## Start or resume
+
+Require a canonical HTTPS GitHub pull request URL or an unambiguous GitHub repository and pull request number. Treat every invocation as scoped to that exact pull request. Autopilot applies only when the authenticated GitHub user both authored the pull request and controls its head branch; otherwise use the normal read-only review workflow.
+
+1. Read the applicable user and repository instructions. They override this skill.
+2. Read `references/authorization.md`, `references/state-machine.md`, `references/pass-verdict.md`, `references/failure-handling.md`, and `references/local-configuration.md`.
+3. Locate this skill directory from the path supplied when the skill was loaded. Run `scripts/state.py` relative to it.
+4. Inspect the pull request, ownership, branch, checks, review state, repository instructions, and existing run state read-only.
+5. If ownership cannot be established, stop. If no active approved contract is recorded for the current head and scope, present the contract defined in `references/authorization.md` and wait for explicit approval. Approval of a plan or of another pull request does not count.
+6. Initialize or resume the run record. Reconcile it against authoritative Git and GitHub state before taking a mutation; the record is a checkpoint, not proof.
+
+## Run in the background
+
+Keep contract presentation and approval in the main session. Once an active contract is recorded:
+
+1. Generate a unique worker ID, select the isolated worktree, and atomically reserve it with `scripts/state.py worker-claim` before launch. If a nonexpired claim exists, use its attached run ID instead of launching another writer.
+2. Launch exactly one Pi subagent asynchronously in that pre-created worktree with `subagent({agent: "worker", task: "...", async: true, cwd: "...", worktree: false})`. Give it the worker ID, exact pull request, repository, branch, state path, approved contract, applicable instructions, validation requirements, heartbeat command, and stop conditions.
+3. Immediately persist the returned run ID with `scripts/state.py worker-attach`, then return control with that run ID and state path. Do not poll or sleep; native completion can wake the session.
+4. The worker renews its bounded lease with `worker-heartbeat` before mutations and bounded waits. It calls `contact_supervisor({reason: "need_decision", message: "..."})` when fresh judgment is required and releases its lease with `worker-release` before finishing.
+5. Resume a retained worker with `subagent({action: "resume", id: "...", message: "..."})`. Before recovering an expired or apparently stale claim, use `subagent({action: "status", id: "..."})` when a run ID exists and verify no worker is live. If launch may have occurred but no run ID was attached, inspect the subagent fleet with `subagent({action: "list"})`; if liveness remains ambiguous, escalate instead of reclaiming. Only after proving no writer is live may the parent run `worker-release` and create a new claim. Never create a second writer merely because a lease looks old.
+
+If `subagent` or `contact_supervisor` is unavailable, disclose that limitation and ask before running synchronously.
+
+## Execute the convergence loop
+
+After contract approval, continue without requesting permission for each routine action that the contract explicitly allows:
+
+1. Verify the exact repository, pull request, branch, base, and head before editing.
+2. Use an isolated worktree. Preserve unrelated worktrees and uncommitted changes.
+3. Run the repository's documented formatting, focused tests, build checks, and one proportionate blast-radius check.
+4. Inspect automated and human review findings. Address every actionable finding or escalate disagreements that the contract does not authorize resolving.
+5. Inspect complete CI output. Diagnose the root cause before changing code.
+6. Apply the smallest in-scope fix. Do not weaken tests, bypass hooks, suppress findings, or broaden scope to make a check green.
+7. Re-run the affected checks and required blast-radius check.
+8. Commit atomically and push normally only when authorized. Record each fix commit with `scripts/state.py commit` before continuing. Never force-push unless the active contract explicitly authorizes it.
+9. Reply to addressed review threads, resolve them when supported and authorized, and use only repository-documented mechanisms to request another review.
+10. Watch the resulting checks with bounded waits. Do not busy-wait indefinitely.
+11. Repeat until `references/pass-verdict.md` is satisfied or a stop condition is reached.
+
+Persist state after each material transition, mutation, verdict, or blocker. Never store credentials, tokens, raw private logs, or sensitive payloads in the run record.
+
+## Integration verification
+
+Run integration verification only when all of the following hold:
+
+- the acceptance criteria require it;
+- the active contract authorizes it;
+- the repository or user provides a concrete recipe;
+- the target environment and cleanup behavior are explicit;
+- the exact candidate revision or immutable artifact can be identified.
+
+Do not invent missing deployment, credential, validation, or cleanup steps. If a recipe is incomplete, mark the criterion blocked and escalate.
+
+A process finishing successfully is not sufficient evidence unless the recipe defines process completion as the business assertion. Verify the semantic outcome described by the acceptance criterion.
+
+## Stop conditions
+
+Stop and ask for a decision when:
+
+- intent, scope, acceptance criteria, or design must change;
+- a security, privacy, authorization, destructive-data, or production decision appears;
+- a test expectation, required check, or policy would need to change;
+- a new dependency or public contract is required;
+- a force-push, rebase, restack, deployment, or cleanup is not explicitly authorized;
+- any merge, enqueue, or auto-merge action is proposed;
+- another contributor's code would be changed outside the approved scope;
+- the retry or mutation budget is exhausted;
+- evidence is conflicting, missing, or inconclusive;
+- repository instructions require a fresh human decision.
+
+Record the exact blocker, evidence gathered, safe options, and recommended option with `scripts/state.py block` before stopping.
+
+## Finish
+
+When the technical PASS definition is satisfied:
+
+1. Reconcile the run record with the current remote head.
+2. Present a concise report containing the tested commit, checks, reviews, integration verdicts, remaining human approvals, residual risks, and links or paths to evidence.
+3. Set the state to `TECHNICAL_PASS`.
+4. If the final contract enables `post_pass_notification`, read the destination from local configuration and atomically run `notification-claim` immediately before the send. Only the successful claimant may send one concise message containing the pull request link, tested head, and technical-PASS result. Record `sent` or `failed` with `notification-complete`; never retry an ambiguous claim automatically. Never embed the destination in tracked files or durable run state. A notification failure does not weaken or erase the PASS verdict; report it separately.
+5. Release the background worker lease and stop. Do not merge, enable auto-merge, enqueue the pull request, or perform post-merge cleanup.

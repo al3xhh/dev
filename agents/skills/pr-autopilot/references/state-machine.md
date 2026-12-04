@@ -1,0 +1,70 @@
+# State machine
+
+Persist one explicit state for each run. Do not infer completion from the absence of work.
+
+## States
+
+- `PREFLIGHT`: Read-only discovery and reconciliation.
+- `AWAITING_AUTHORIZATION`: A contract was presented but not approved.
+- `LOCAL_VERIFY`: Formatting, focused tests, build checks, and blast-radius checks.
+- `REVIEW_CONVERGENCE`: Automated or human review findings are being addressed.
+- `CI_CONVERGENCE`: Remote checks are pending, failing, or being remediated.
+- `INTEGRATION_VERIFY`: An approved integration recipe is running or being evaluated.
+- `FINAL_VERIFY`: The current remote head is being reconciled against every PASS condition.
+- `TECHNICAL_PASS`: Every technical PASS condition is satisfied for the recorded head. Authorization is expired.
+- `BLOCKED`: Progress depends on an external prerequisite and no user judgment is currently required. Authorization is expired.
+- `ESCALATED`: A human decision is required. Authorization is expired.
+- `CANCELLED`: The user cancelled the run. Authorization is expired.
+
+## Valid transitions
+
+```text
+PREFLIGHT -> AWAITING_AUTHORIZATION | BLOCKED | ESCALATED | CANCELLED
+AWAITING_AUTHORIZATION -> LOCAL_VERIFY | CANCELLED
+LOCAL_VERIFY -> REVIEW_CONVERGENCE | CI_CONVERGENCE | BLOCKED | ESCALATED | CANCELLED
+REVIEW_CONVERGENCE -> LOCAL_VERIFY | CI_CONVERGENCE | BLOCKED | ESCALATED | CANCELLED
+CI_CONVERGENCE -> LOCAL_VERIFY | REVIEW_CONVERGENCE | INTEGRATION_VERIFY | FINAL_VERIFY | BLOCKED | ESCALATED | CANCELLED
+INTEGRATION_VERIFY -> LOCAL_VERIFY | CI_CONVERGENCE | FINAL_VERIFY | BLOCKED | ESCALATED | CANCELLED
+FINAL_VERIFY -> LOCAL_VERIFY | REVIEW_CONVERGENCE | CI_CONVERGENCE | INTEGRATION_VERIFY | TECHNICAL_PASS | BLOCKED | ESCALATED | CANCELLED
+BLOCKED -> PREFLIGHT | CANCELLED
+ESCALATED -> PREFLIGHT | CANCELLED
+TECHNICAL_PASS -> PREFLIGHT
+CANCELLED -> PREFLIGHT
+```
+
+The helper records `TECHNICAL_PASS` only through its dedicated `pass` command with a complete verdict. Returning to `PREFLIGHT` starts read-only reconciliation; neither an expired authorization nor old criterion evidence can be reused. Every path from `PREFLIGHT` into work goes through a newly approved authorization request.
+
+## Transition rules
+
+Before each mutation:
+
+1. Fetch authoritative pull request and Git state.
+2. Confirm that repository, pull request, ownership, head branch, and scope still match the contract.
+3. Confirm the authorization remains active and the action is allowed by the contract and applicable instructions.
+4. Record the intended next action.
+
+After each mutation or verdict:
+
+1. Record the resulting head when it changes.
+2. Record evidence references and bounded summaries.
+3. Record attempts against their root-cause key.
+4. Set the next state and action explicitly.
+
+Use `scripts/state.py block` to enter `BLOCKED` or `ESCALATED`; it requires and persists a reason, evidence, safe options, and a recommendation. Entering `BLOCKED`, `ESCALATED`, `CANCELLED`, or `TECHNICAL_PASS` expires the authorization. Entering `AWAITING_AUTHORIZATION` archives any prior authorization and criterion evidence. Criterion verdicts are bound to the approved contract digest and cannot satisfy another contract, even when IDs and head revisions match.
+
+The helper enforces the contract's per-root-cause attempt limit, fix-commit limit, and strict RFC 3339 wall-clock deadline. Its background-worker claim records one worker ID, worktree, attached run ID, and bounded renewable lease; a second invocation must resume that worker rather than launch another writer. The helper never replaces an expired claim automatically. Recover one only after checking that the attached run is no longer live; an unattached claim requires fleet inspection and escalation when liveness remains ambiguous, followed by an explicit release before reclaiming. Attempts require evidence, and each fix commit must be recorded with the `commit` command. It refuses to overwrite an existing run record or replace an approval for the same request. Expired authorization remains in history for auditability but cannot authorize another transition into work.
+
+## Resume rules
+
+On resume, treat local state as potentially stale:
+
+- fetch the pull request and remote branch;
+- compare stored and current head commits;
+- verify ownership and head-branch control again;
+- enumerate current checks and review threads;
+- verify whether recorded evidence applies to the current head;
+- invalidate stale PASS or test evidence;
+- preserve prior attempts and evidence as history;
+- obtain a new contract if the prior authorization expired.
+
+Never repeat a mutation solely because the state record says it was planned. Verify whether it already happened.

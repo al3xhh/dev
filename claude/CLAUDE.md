@@ -129,10 +129,23 @@ repo's own CLAUDE.md overrides it.
      its own confirmation before it goes out — this step is never skipped
      for size/cost reasons, only step 2 is.
 
-  Step 1 (build/test/format) and step 4 (commit/push confirmation) are
-  never skipped. Step 2 (second-agent review) is skipped for small/medium
-  changes per the above, or if the user explicitly says to skip/run it
-  for this task overriding the default size call.
+     The sole exception is an explicitly invoked PR Autopilot run for a
+     user-owned pull request, with a user-approved authorization contract
+     for that specific pull request. That contract may authorize routine,
+     in-scope commits and normal pushes until the pull request reaches its
+     defined technical PASS without asking again for each one. It never implicitly authorizes a
+     force-push, history rewrite, scope or design change, weakened test or
+     check, production or unregistered destructive mutation, merge,
+     enqueue, or auto-merge. Repository instructions may require fresh
+     approval despite the contract, and stopping or expiring the run
+     restores the normal per-push confirmation rule.
+
+  Step 1 (build/test/format) is never skipped. Step 4 (commit/push
+  confirmation) is skipped only by the narrowly scoped PR Autopilot
+  exception above; otherwise it is never skipped. Step 2 (second-agent
+  review) is skipped for small/medium changes per the above, or if the
+  user explicitly says to skip/run it for this task overriding the
+  default size call.
 - **Once `gh pr create` succeeds and returns a URL, treat that as a natural
   task boundary** (see **Cost management** below) and recommend the user
   run `/compact` before continuing — there's no tool to trigger compaction

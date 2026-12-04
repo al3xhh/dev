@@ -1,0 +1,73 @@
+# PR Autopilot
+
+A personal [Pi](https://github.com/badlogic/pi-mono) skill, using the [Agent Skills](https://agentskills.io/) directory format, that drives one user-owned GitHub pull request through local verification, review, CI, and optional integration testing to a technical PASS under an explicitly approved authorization contract.
+
+It never merges the pull request.
+
+## Install
+
+Link the skill into the portable user skill directory:
+
+```sh
+mkdir -p ~/.agents/skills
+ln -s ~/Documents/dev/agents/skills/pr-autopilot ~/.agents/skills/pr-autopilot
+```
+
+Install the required background-worker extension, then reload Pi:
+
+```sh
+pi install npm:pi-subagents
+```
+
+Version 0.90.0 or newer is required. Verify that Pi exposes `subagent` (or its `subagents_enable` loader) and `contact_supervisor`; see [pi-subagents](https://github.com/nicobailon/pi-subagents). This skill uses Pi's `disable-model-invocation` field to require explicit invocation. Other harnesses are unsupported unless they provide equivalent asynchronous launch, retained-run resume, and supervisor-contact primitives.
+
+## Use
+
+Explicit invocation is required because the skill can authorize repository mutations:
+
+```text
+/skill:pr-autopilot https://github.com/owner/repository/pull/123
+```
+
+The skill first performs read-only discovery and presents an authorization contract. After explicit approval, it atomically reserves one worker/worktree lease, launches the convergence loop through `subagent(..., async: true)`, and returns the run ID so the main session remains available. It can perform only the routine actions allowed by that contract. Merge, production changes, force-pushes, scope changes, and safety-sensitive decisions remain human-controlled by default.
+
+## State
+
+Run state is stored outside source repositories:
+
+```text
+${XDG_STATE_HOME:-~/.local/state}/pr-autopilot/
+```
+
+The included state helper uses atomic writes and file locking:
+
+```sh
+python3 scripts/state.py init \
+  --pr https://github.com/owner/repository/pull/123 \
+  --head HEAD_COMMIT
+
+python3 scripts/state.py show \
+  --pr https://github.com/owner/repository/pull/123
+```
+
+Run `python3 scripts/state.py --help` for all commands.
+
+State files may contain repository and pull-request metadata. They must not contain credentials, tokens, raw private logs, or sensitive payloads.
+
+## Local notification destination
+
+An optional technical-PASS notification destination can be stored only in:
+
+```text
+~/.config/pr-autopilot/config.json
+```
+
+See `references/local-configuration.md`. The destination is deliberately excluded from tracked files and run state, and a notification still requires explicit contract authorization.
+
+## Test
+
+```sh
+python3 -m unittest scripts/test_state.py
+```
+
+The skill and helper use no third-party Python dependencies.
