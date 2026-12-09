@@ -27,7 +27,8 @@ Do not classify a failure as infrastructure or flaky from a truncated log, resem
 5. Apply the smallest viable fix.
 6. Run the directly affected check and one proportionate blast-radius check.
 7. Commit and push only when both pass and the contract permits it.
-8. Observe the new remote result before declaring remediation successful.
+8. Complete `SKILL.md`'s mandatory post-push thread checkpoint: direct replies, explicit resolution where supported and authorized, re-fetch verification, and durable evidence for every finding fixed by that push. Do this before another fix or external wait, even if a new finding has arrived.
+9. Once all findings in the current round are addressed, explicitly request the repository's documented rereview, then observe the new remote result before declaring remediation successful.
 
 ## Retry budget
 
@@ -62,7 +63,9 @@ Correct a genuinely incorrect fixture or test expectation autonomously only when
 
 ## Review findings
 
-Address every actionable finding. For a suspected false positive:
+Address every actionable finding. A pushed fix is not a completed thread disposition: duplicate and outdated threads still need direct replies and verified resolution where supported and authorized. New findings remain separate and open until addressed; they do not delay closing already-fixed threads. Follow the post-push checkpoint in `SKILL.md`, including reconciliation after an interrupted reply or resolution.
+
+For a suspected false positive:
 
 1. verify the relevant behavior from source and tests;
 2. record the evidence;

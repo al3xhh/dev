@@ -21,7 +21,9 @@ A pull request has a technical PASS only when every required condition below is 
 
 4. **Review state**
    - Every actionable finding is fixed or explicitly accepted by an authorized human.
-   - Addressed threads are resolved when the platform supports resolution.
+   - Every addressed thread has a direct explanatory reply; a push, top-level summary, outdated status, or bot autoresolution is not a substitute.
+   - Addressed threads are resolved when the platform supports resolution, and replies/resolutions are verified by re-fetching the full thread list, including duplicate and outdated threads.
+   - The current head's post-push thread checkpoint is recorded when a fix was pushed; any disclosed unsupported operation is assessed against the repository's required review policy, never silently counted as complete.
    - Required automated review has a passing verdict when configured.
    - Required human approval may remain outstanding; report it separately as a merge requirement, not a technical failure.
 

@@ -67,11 +67,23 @@ After contract approval, continue without requesting permission for each routine
 6. Apply the smallest in-scope fix. Do not weaken tests, bypass hooks, suppress findings, or broaden scope to make a check green.
 7. Re-run the affected checks and required blast-radius check.
 8. Commit atomically and push normally only when authorized. Record each fix commit with `scripts/state.py commit` before continuing. Never force-push unless the active contract explicitly authorizes it.
-9. Reply to addressed review threads, resolve them when supported and authorized, and use only repository-documented mechanisms to request another review.
-10. Watch the resulting checks with bounded waits. Do not busy-wait indefinitely.
+9. Complete the mandatory post-push thread checkpoint below before another edit, fix commit, or CI/review wait. Once every finding in the current round is addressed, use the repository-documented mechanism to request another review explicitly; a push alone is not a rereview request.
+10. Watch the resulting checks with bounded waits only after that checkpoint passes. Do not busy-wait indefinitely.
 11. Repeat until `references/pass-verdict.md` is satisfied or a stop condition is reached.
 
 Persist state after each material transition, mutation, verdict, or blocker. Never store credentials, tokens, raw private logs, or sensitive payloads in the run record.
+
+## Mandatory post-push thread checkpoint
+
+After every successful fix push, and on resume after reconciling an interrupted push, finish the thread work for that pushed revision before starting another fix or waiting for CI/review. New findings do not postpone replies or resolution for fixes already published.
+
+1. Confirm the remote head and enumerate all review threads, following pagination. Map each finding to its disposition and pushed fix/evidence. Include duplicate findings from different reviewers and outdated threads; `outdated` is not `resolved`. Never classify a thread as fixed from an unpushed working-tree change.
+2. Reply directly to every thread fixed by that push with a concise explanation, the fix commit, and relevant validation. Each duplicate thread needs its own reply. Reconcile existing replies before posting so a resumed or ambiguous send does not create duplicates. A top-level summary, code push, or bot autoresolution does not replace a direct reply.
+3. Resolve each genuinely addressed thread explicitly when the platform and contract permit it. Replying alone does not resolve a thread. Leave distinct unfixed or inconclusive findings open; never resolve them merely to clear this checkpoint.
+4. Re-fetch the affected threads and verify both the direct replies and resolved status. Record a `scripts/state.py check` entry named `post-push-review-threads-<full-head-sha>` with the pushed head, thread IDs, reply links, verified resolution results, and any still-open findings. Mark it `passed` only when every finding fixed by that push has completed the supported, authorized thread actions; if there are no addressed threads, record that explicitly. Unsupported platform operations must be disclosed, not reported as completed. Missing required permissions or a failed action remains an unresolved checkpoint and follows the normal failure/stop rules.
+5. Only then continue with any still-open findings or external waits. Once the whole current review round is addressed, explicitly request rereview using the repository's documented trigger, then observe fresh results. Do not wait for CI to finish or for the user to notice missing replies.
+
+The parent checks this checkpoint on worker handoffs and completion; it must not treat "pushed" as a completed review-fix round. This protocol adds no permissions and never substitutes for current-head technical PASS verification.
 
 ## Integration verification
 

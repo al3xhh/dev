@@ -33,6 +33,8 @@ The skill first performs read-only discovery and presents an authorization contr
 
 After that initial approval, internal review gates and routine convergence are unattended: the parent dispatches independent reviews, evaluates the candidate-bound verdict, and releases the worker automatically. The user does not need to ask for status, approve each technical gate, or reauthorize actions already permitted by the contract. Only actual authorization boundaries, exhausted budgets, or unresolved blockers require intervention; required human merge approval remains separate from technical PASS. This relies on the harness's native wake-up and supervisor-reply support, not a background listener invented by the skill.
 
+Every fix push has a mandatory thread checkpoint before another fix or CI/review wait: reply directly to each finding fixed by that revision, explicitly resolve it where supported and authorized, re-fetch to verify, and record head-bound evidence. Duplicate and outdated threads are included. New unfixed findings stay open but cannot postpone completing already-fixed threads. A fully addressed review round triggers an explicit repository-documented rereview request.
+
 Convergence workers explicitly receive a two-hour runtime on launch and resume, with a best-effort checkpoint request five minutes before timeout. This avoids the harness's 30-minute fallback while preserving any earlier contract deadline, bounded waits, lease heartbeats, and retry/commit budgets; it does not authorize indefinite restarts.
 
 ## State
