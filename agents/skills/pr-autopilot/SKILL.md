@@ -27,10 +27,18 @@ Keep contract presentation and approval in the main session. Once an active cont
 1. Generate a unique worker ID, select the isolated worktree, and atomically reserve it with `scripts/state.py worker-claim` before launch. If a nonexpired claim exists, use its attached run ID instead of launching another writer.
 2. Launch exactly one Pi subagent asynchronously in that pre-created worktree with `subagent({agent: "worker", task: "...", async: true, cwd: "...", worktree: false})`. Give it the worker ID, exact pull request, repository, branch, state path, approved contract, applicable instructions, validation requirements, heartbeat command, and stop conditions.
 3. Immediately persist the returned run ID with `scripts/state.py worker-attach`, then return control with that run ID and state path. Do not poll or sleep; native completion can wake the session.
-4. The worker renews its bounded lease with `worker-heartbeat` before mutations and bounded waits. It calls `contact_supervisor({reason: "need_decision", message: "..."})` when fresh judgment is required and releases its lease with `worker-release` before finishing.
+4. The worker renews its bounded lease with `worker-heartbeat` before mutations and bounded waits. It may use `contact_supervisor` for engineering help or independent review without requesting human approval or expiring authorization. Only a stop condition below requires a human decision. Release the lease with `worker-release` before finishing.
 5. Resume a retained worker with `subagent({action: "resume", id: "...", message: "..."})`. Before recovering an expired or apparently stale claim, use `subagent({action: "status", id: "..."})` when a run ID exists and verify no worker is live. If launch may have occurred but no run ID was attached, inspect the subagent fleet with `subagent({action: "list"})`; if liveness remains ambiguous, escalate instead of reclaiming. Only after proving no writer is live may the parent run `worker-release` and create a new claim. Never create a second writer merely because a lease looks old.
 
 If `subagent` or `contact_supervisor` is unavailable, disclose that limitation and ask before running synchronously.
+
+## Technical decision ownership
+
+After initial contract approval, the worker and parent own ordinary technical decisions within the approved goal, allowed paths, acceptance criteria, permissions, and budgets. Choose implementations, internal designs, refactors needed for a fix, regression coverage, and evidence-backed responses to review findings without asking the user to select an approach. Prefer the smallest correct change; use independent review when repository instructions or risk warrant it.
+
+Record the chosen approach, alternatives rejected, and supporting evidence in a concise `scripts/state.py check` entry. Engineering consultation or independent review stays in the current convergence loop; it is not `ESCALATED`, does not expire authorization, and does not require another contract. Do not turn a technical question into a human gate merely because several valid solutions exist.
+
+This delegation does not expand allowed paths, authorize new product behavior, or override a narrower existing contract. Follow the stop conditions for actual authorization boundaries; do not silently relax an active contract.
 
 ## Execute the convergence loop
 
@@ -68,15 +76,15 @@ A process finishing successfully is not sufficient evidence unless the recipe de
 
 Stop and ask for a decision when:
 
-- intent, scope, acceptance criteria, or design must change;
-- a security, privacy, authorization, destructive-data, or production decision appears;
-- a test expectation, required check, or policy would need to change;
+- user intent, approved scope/allowed paths, or acceptance criteria must change;
+- security, privacy, or authorization policy would change, or a destructive-data or production action is needed;
+- a valid test assertion would be weakened, or a required check or policy would change;
 - a new dependency or public contract is required;
 - a force-push, rebase, restack, deployment, or cleanup is not explicitly authorized;
 - any merge, enqueue, or auto-merge action is proposed;
 - another contributor's code would be changed outside the approved scope;
 - the retry or mutation budget is exhausted;
-- evidence is conflicting, missing, or inconclusive;
+- necessary evidence remains conflicting, missing, or inconclusive after bounded investigation;
 - repository instructions require a fresh human decision.
 
 Record the exact blocker, evidence gathered, safe options, and recommended option with `scripts/state.py block` before stopping.

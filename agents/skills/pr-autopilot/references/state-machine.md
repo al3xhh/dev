@@ -36,6 +36,8 @@ The helper records `TECHNICAL_PASS` only through its dedicated `pass` command wi
 
 ## Transition rules
 
+Ordinary technical decisions and parent/independent-review consultations remain in `LOCAL_VERIFY`, `REVIEW_CONVERGENCE`, or `CI_CONVERGENCE`. Record the chosen approach and evidence with `scripts/state.py check`; do not use `block`, enter `ESCALATED`, expire authorization, or request reapproval solely for an in-scope design choice. `ESCALATED` is reserved for the human-controlled boundaries in `SKILL.md`, including a narrower active contract.
+
 Before each mutation:
 
 1. Fetch authoritative pull request and Git state.

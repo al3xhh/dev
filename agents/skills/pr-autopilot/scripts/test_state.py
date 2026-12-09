@@ -322,6 +322,61 @@ class StateTest(unittest.TestCase):
         self.assertEqual("active", value["authorization"]["status"])
         self.assertEqual(contract, value["authorization"]["contract"])
 
+    def test_technical_review_cycle_preserves_authorization_and_evidence(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        original_authorization = self.state()["authorization"]
+        for state in ("LOCAL_VERIFY", "REVIEW_CONVERGENCE"):
+            self.run_state(
+                "transition",
+                "--pr",
+                PR,
+                "--state",
+                state,
+                "--next-action",
+                "Evaluate an in-scope technical fix.",
+            )
+        self.run_state(
+            "check",
+            "--pr",
+            PR,
+            "--id",
+            "technical-decision",
+            "--status",
+            "passed",
+            "--head",
+            "abc123",
+            "--summary",
+            "Independent review supports the smallest in-scope design.",
+            "--evidence",
+            "evidence://independent-review",
+        )
+        decision = self.state()["checks"]["technical-decision"]
+        for state in ("LOCAL_VERIFY", "CI_CONVERGENCE"):
+            self.run_state(
+                "transition",
+                "--pr",
+                PR,
+                "--state",
+                state,
+                "--next-action",
+                "Validate the selected technical fix.",
+            )
+
+        value = self.state()
+        self.assertEqual("CI_CONVERGENCE", value["state"])
+        self.assertEqual(original_authorization, value["authorization"])
+        self.assertEqual("active", value["authorization"]["status"])
+        self.assertEqual([], value["authorization_history"])
+        self.assertEqual([], value["blockers"])
+        self.assertEqual(decision, value["checks"]["technical-decision"])
+        self.assertEqual(["evidence://independent-review"], decision["evidence"])
+        self.assertEqual("abc123", decision["head"])
+        self.assertEqual(
+            original_authorization["contract_digest"], decision["authorization_digest"]
+        )
+
     def test_rejects_repeated_approval_for_one_request(self):
         self.initialize()
         self.await_authorization()

@@ -134,11 +134,19 @@ repo's own CLAUDE.md overrides it.
      for that specific pull request. That contract may authorize routine,
      in-scope commits and normal pushes until the pull request reaches its
      defined technical PASS without asking again for each one. It never implicitly authorizes a
-     force-push, history rewrite, scope or design change, weakened test or
+     force-push, history rewrite, out-of-scope design change, weakened test or
      check, production or unregistered destructive mutation, merge,
      enqueue, or auto-merge. Repository instructions may require fresh
      approval despite the contract, and stopping or expiring the run
      restores the normal per-push confirmation rule.
+
+     Within an approved Autopilot contract, agents own ordinary technical
+     decisions: implementation/internal design, necessary refactoring,
+     regression coverage, and evidence-backed review responses. Do not ask
+     for human approval or expire authorization merely to choose a technical
+     approach; use parent consultation or independent review when warranted.
+     Preserve the contract's scope, acceptance criteria, safety boundaries,
+     budgets, and any explicitly narrower permissions.
 
   Step 1 (build/test/format) is never skipped. Step 4 (commit/push
   confirmation) is skipped only by the narrowly scoped PR Autopilot

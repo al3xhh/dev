@@ -29,7 +29,7 @@ Explicit invocation is required because the skill can authorize repository mutat
 /skill:pr-autopilot https://github.com/owner/repository/pull/123
 ```
 
-The skill first performs read-only discovery and presents an authorization contract. After explicit approval, it atomically reserves one worker/worktree lease, launches the convergence loop through `subagent(..., async: true)`, and returns the run ID so the main session remains available. It can perform only the routine actions allowed by that contract. Merge, production changes, force-pushes, scope changes, and safety-sensitive decisions remain human-controlled by default.
+The skill first performs read-only discovery and presents an authorization contract. After explicit approval, it atomically reserves one worker/worktree lease, launches the convergence loop through `subagent(..., async: true)`, and returns the run ID so the main session remains available. It autonomously owns implementation choices, internal design decisions, regression coverage, and evidence-backed review responses within that contract, using parent consultation or independent review without new human approval. Initial PR-specific approval and narrower existing contracts remain binding. Merge stays forbidden; production changes, force-pushes, scope/intent changes, security-policy changes, and weakened checks remain human-controlled by default.
 
 ## State
 

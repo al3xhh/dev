@@ -23,7 +23,7 @@ Do not classify a failure as infrastructure or flaky from a truncated log, resem
 1. Retrieve complete logs, annotations, and available telemetry.
 2. Identify the smallest root-cause key that groups genuinely equivalent failures.
 3. Record the evidence and current attempt count.
-4. Confirm the fix is within the authorization contract.
+4. Confirm the fix is within the authorization contract. Choose and record the technical approach autonomously; consult the parent or an independent reviewer when useful without entering `ESCALATED`.
 5. Apply the smallest viable fix.
 6. Run the directly affected check and one proportionate blast-radius check.
 7. Commit and push only when both pass and the contract permits it.
@@ -37,7 +37,7 @@ Escalate when:
 
 - the limit is reached;
 - the root cause remains `unknown` after reasonable evidence collection;
-- the proposed fix changes scope, design, dependencies, public contracts, security, privacy, or test expectations;
+- the proposed fix changes user intent, approved scope/allowed paths, acceptance criteria, dependencies, public contracts, security/privacy/authorization policy, or required checks, or weakens a valid assertion;
 - the failure requires an unapproved environment mutation;
 - evidence from authoritative sources conflicts.
 
@@ -52,7 +52,7 @@ Never make a pull request pass by:
 - special-casing test inputs in production code;
 - changing CI configuration to hide an implementation failure.
 
-A genuinely incorrect expectation or CI rule is a design change and requires escalation.
+Correct a genuinely incorrect fixture or test expectation autonomously only when source/specification evidence proves the approved behavior is unchanged; record that evidence and preserve or strengthen coverage. If the intended behavior is unclear, investigate within budget, then escalate rather than choosing a new product requirement. Changes to required checks or CI policy still require approval.
 
 ## Review findings
 
@@ -60,7 +60,7 @@ Address every actionable finding. For a suspected false positive:
 
 1. verify the relevant behavior from source and tests;
 2. record the evidence;
-3. respond only if the contract permits review replies;
-4. escalate when rejecting the finding requires judgment outside the approved contract.
+3. when evidence demonstrates a false positive, explain it and respond if the contract permits review replies; ordinary technical disagreement does not require human approval;
+4. escalate only when disposition requires judgment outside the approved contract or evidence remains inconclusive after bounded investigation.
 
 Never silently ignore, dismiss, or resolve an unfixed actionable finding.

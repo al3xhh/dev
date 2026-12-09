@@ -13,7 +13,7 @@ ownership:
   pull_request_author_is_authenticated_user: true
   head_branch_controlled_by_authenticated_user: true
 scope:
-  summary: Fix the documented behavior without changing public contracts.
+  summary: Fix the documented behavior with autonomous technical decisions, preserving public contracts.
   allowed_paths:
     - path/or/glob
 acceptance_criteria:
@@ -42,14 +42,22 @@ integration:
   required: false
   recipe: null
 always_escalate:
-  - scope or design changes
-  - security, privacy, or authorization decisions
-  - production or destructive mutations
-  - changes to test expectations or required checks
+  - changes to user intent, approved scope/allowed paths, or acceptance criteria
+  - changes to security, privacy, or authorization policy
+  - unapproved production, deployment, or destructive mutations
+  - weakening valid test assertions or changing required checks or policy
   - new dependencies or public contracts
 ```
 
 The state helper accepts the equivalent JSON object and rejects missing, unknown, empty, or incorrectly typed fields. Every acceptance criterion needs a unique ID, outcome, and evidence definition.
+
+## Technical decisions included in approval
+
+The default contract delegates ordinary technical decisions within its existing boundaries to the worker and parent: implementation choices, internal design changes, necessary refactoring, regression tests, and evidence-backed review responses. No separate permission field or state-schema change is needed; these are exercises of `edit_in_scope`, not additional powers. Choose allowed paths broad enough to cover the affected component and its tests without authorizing unrelated code.
+
+Do not put blanket "design changes", "technical decisions", or "test expectations" in a new contract's escalation list. Distinguish internal engineering work from changes to user intent, public contracts, authorization policy, or required checks. An incorrect fixture or expectation may be corrected when source/specification evidence proves the intended behavior is unchanged; never weaken a valid assertion to obtain PASS.
+
+Existing narrower contracts remain binding until the user explicitly approves a replacement. A skill update does not retroactively grant permissions or revive expired authorization. Initial approval is still required for each exact pull request; technical autonomy is not blanket approval for other pull requests.
 
 ## Ownership check
 
@@ -61,7 +69,7 @@ Before presenting the contract, verify through GitHub that the authenticated use
 - Record the approved contract and its approval time in the run state.
 - A changed pull request number, repository, head branch, ownership, or material scope requires a new contract.
 - Requesting new authorization expires and archives the previous contract and criterion evidence before a new approval can be recorded.
-- A new head commit produced by the approved convergence loop does not require reapproval by itself.
+- A new head commit or in-scope technical design choice produced by the approved convergence loop does not require reapproval by itself.
 - Repository and user instructions can require narrower permissions or fresh approval at any time.
 - Silence, prior routine approvals, or approval of an implementation plan are not Autopilot approval.
 - Blocking, escalation, cancellation, and technical PASS expire general mutation authorization. Resuming repository work afterward requires a new contract approval.
