@@ -18,7 +18,7 @@ Require a canonical HTTPS GitHub pull request URL or an unambiguous GitHub repos
 3. Locate this skill directory from the path supplied when the skill was loaded. Run `scripts/state.py` relative to it.
 4. Inspect the pull request, ownership, branch, checks, review state, repository instructions, and existing run state read-only.
 5. If ownership cannot be established, stop. If no active approved contract is recorded for the current head and scope, present the contract defined in `references/authorization.md` and wait for explicit approval. Approval of a plan or of another pull request does not count.
-6. Initialize or resume the run record. Reconcile it against authoritative Git and GitHub state before taking a mutation; the record is a checkpoint, not proof.
+6. Initialize or resume the run record. Reconcile it against authoritative Git and GitHub state before taking a mutation; the record is a checkpoint, not proof. Compaction or session resumption alone does not invalidate an active approved contract or require repeating permission for its authorized actions. Honor any later instruction that narrows or withdraws that approval.
 
 ## Run in the background
 
@@ -45,6 +45,8 @@ When an independent review or parent engineering decision is needed:
 3. On the reviewer's native completion notice, the parent evaluates the verdict, records the evidence, and replies to the worker through `subagent_supervisor` using the matching request ID. Accepted findings return to the worker for fixes and proportionate revalidation/review; a clear gate releases the worker to continue under its existing contract. Never forward an ordinary technical gate to the user.
 4. The worker verifies that approval still applies to its unchanged candidate, then continues immediately. Only a genuine stop condition below is a human gate. Do not enter `BLOCKED` or `ESCALATED` merely to wait for an internal review or normal CI/review completion.
 
+If an internal supervisor request times out, preserve the frozen candidate and evidence, reconcile parent/reviewer progress, refresh the bounded lease, and open a new matching request when needed. The parent returns its decision to the live request ID. A timed-out internal request is not a reason to expire authorization or ask the user; never infer clearance from silence.
+
 For pending external checks/reviews, use available bounded event listeners and re-fetch authoritative state after wake-up or timeout. A listener timeout alone is not failure or a reason to ask the user; continue within the approved budgets and deadline. If a child exits, times out, or fails, the parent must reconcile its status, lease, partial diff, and in-flight tools and apply permitted harness recovery without waiting for a user status request. Do not retry indefinitely, invent a listener, launch a competing writer, or revive expired authorization. If automatic wake-up/resumption is unavailable, disclose the limitation rather than promising unattended progress.
 
 ## Technical decision ownership
@@ -54,6 +56,8 @@ After initial contract approval, the worker and parent own ordinary technical de
 Record the chosen approach, alternatives rejected, and supporting evidence in a concise `scripts/state.py check` entry. Engineering consultation or independent review stays in the current convergence loop; it is not `ESCALATED`, does not expire authorization, and does not require another contract. Do not turn a technical question into a human gate merely because several valid solutions exist.
 
 This delegation does not expand allowed paths, authorize new product behavior, or override a narrower existing contract. Follow the stop conditions for actual authorization boundaries; do not silently relax an active contract.
+
+For new contracts, recommend the advisory per-root policy with a finite deadline in `references/authorization.md`. Under that explicitly approved policy, reaching the attempt threshold triggers the automatic strategy-review protocol in `references/failure-handling.md`, not another user prompt. The helper requires fresh evidence for every subsequent attempt; overall time/commit limits and safety boundaries remain hard. Existing contracts without this mode retain their hard per-root caps.
 
 ## Execute the convergence loop
 
@@ -112,7 +116,7 @@ Stop and ask for a decision when:
 - a force-push, rebase, restack, deployment, or cleanup is not explicitly authorized;
 - any merge, enqueue, or auto-merge action is proposed;
 - another contributor's code would be changed outside the approved scope;
-- the retry or mutation budget is exhausted;
+- a hard per-root retry limit, overall deadline, or mutation budget is exhausted (an advisory strategy-review threshold alone is not a stop);
 - necessary evidence remains conflicting, missing, or inconclusive after bounded investigation;
 - repository instructions require a fresh human decision.
 

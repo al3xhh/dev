@@ -19,7 +19,7 @@ Compatibility: unchanged behavior, legacy states/version gates, evidence limitat
 Remaining gaps: missing evidence, residual risks, architecture/scope decisions
 ```
 
-Retain failed counterexamples and existing root keys; do not split or rename the same cause to reset attempts. A genuinely different cause needs its own explanation. Planning and reviewing the matrix never extends a retry, commit, runtime, or scope budget.
+Retain failed counterexamples and existing root keys; do not split or rename the same cause to reset attempts. A genuinely different cause needs its own explanation. Planning and reviewing the matrix never extends a hard retry limit, overall commit/runtime budget, or scope. Under an explicitly approved advisory retry policy, reassess this model for each automatic strategy review described in `failure-handling.md`; retain all prior attempts and counterexamples.
 
 ## Build the matrix from invariants
 

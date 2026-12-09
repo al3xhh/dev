@@ -217,11 +217,13 @@ def append_history(value: dict[str, Any], event: str, details: dict[str, Any]) -
     value.setdefault("history", []).append({"at": now(), "event": event, **details})
 
 
-def require_exact_fields(value: Any, expected: set[str], label: str) -> dict[str, Any]:
+def require_exact_fields(
+    value: Any, expected: set[str], label: str, optional: set[str] | None = None
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be an object")
     missing = sorted(expected - value.keys())
-    extra = sorted(value.keys() - expected)
+    extra = sorted(value.keys() - expected - (optional or set()))
     if missing or extra:
         messages = []
         if missing:
@@ -312,12 +314,19 @@ def validate_contract(contract: Any, pr: str) -> dict[str, Any]:
     if permissions["mutate_test_environment"] and not permissions["run_integration_tests"]:
         raise ValueError("mutate_test_environment requires run_integration_tests")
 
-    budgets = require_exact_fields(contract["budgets"], BUDGET_FIELDS, "budgets")
+    budgets = require_exact_fields(
+        contract["budgets"], BUDGET_FIELDS, "budgets", optional={"attempt_limit_mode"}
+    )
+    mode = budgets.get("attempt_limit_mode", "hard")
+    if mode not in ("hard", "advisory"):
+        raise ValueError("budgets.attempt_limit_mode must be hard or advisory")
     for name in ("attempts_per_root_cause", "total_fix_commits"):
         budget = budgets[name]
         if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
             raise ValueError(f"budgets.{name} must be a positive integer")
     deadline = budgets["wall_clock_deadline"]
+    if mode == "advisory" and deadline is None:
+        raise ValueError("advisory attempt_limit_mode requires a wall-clock deadline")
     if deadline is not None:
         require_nonempty_string(deadline, "budgets.wall_clock_deadline")
         parse_deadline(deadline)
@@ -513,6 +522,39 @@ def validate_result_record(value: Any, label: str) -> None:
         require_evidence(record["evidence"], f"{label}.evidence")
 
 
+def retry_strategy_check_id(key: str, number: int) -> str:
+    return f"retry-strategy-{key}-{number}"
+
+
+def validate_retry_strategy(
+    review: Any,
+    key: str,
+    number: int,
+    head: str,
+    digest: str,
+    previous_attempt_at: str,
+    consuming_attempt_at: str,
+) -> None:
+    label = "retry strategy review"
+    review = require_exact_fields(review, {"check_id", "check"}, label)
+    check = review["check"]
+    validate_result_record(check, label)
+    if (
+        review["check_id"] != retry_strategy_check_id(key, number)
+        or check["status"] != "passed"
+        or check["head"] != head
+        or check["authorization_digest"] != digest
+        or parse_deadline(check["recorded_at"], f"{label}.recorded_at")
+        <= parse_deadline(previous_attempt_at, "previous attempt recorded_at")
+        or parse_deadline(check["recorded_at"], f"{label}.recorded_at")
+        > parse_deadline(consuming_attempt_at, "consuming attempt recorded_at")
+    ):
+        raise ValueError(
+            "retry strategy review must fall between the previous and consuming attempts "
+            "and match root, number, head, and contract"
+        )
+
+
 def validate_state(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("run state must be a JSON object")
@@ -596,6 +638,11 @@ def validate_state(value: Any) -> dict[str, Any]:
                 validate_result_record(record, f"{label}.records.{key}")
                 if record["authorization_digest"] not in known_authorization_digests:
                     raise ValueError(f"{label}.records.{key}.authorization_digest is unknown")
+    contracts_by_digest = {
+        record["contract_digest"]: record["contract"]
+        for record in value["authorization_history"]
+        + ([value["authorization"]] if value["authorization"] is not None else [])
+    }
     for key, records in value["attempts"].items():
         require_nonempty_string(key, "attempt key")
         if not isinstance(records, list):
@@ -617,6 +664,8 @@ def validate_state(value: Any) -> dict[str, Any]:
             )
             if isinstance(record["number"], bool) or not isinstance(record["number"], int) or record["number"] <= 0:
                 raise ValueError(f"{label}.number must be a positive integer")
+            if record["number"] != index + 1:
+                raise ValueError(f"{label}.number must match its cumulative ordinal")
             classification = require_nonempty_string(record["classification"], f"{label}.classification")
             if classification not in CLASSIFICATIONS:
                 raise ValueError(f"{label}.classification is invalid")
@@ -625,6 +674,25 @@ def validate_state(value: Any) -> dict[str, Any]:
             if record["authorization_digest"] not in known_authorization_digests:
                 raise ValueError(f"{label}.authorization_digest is unknown")
             require_evidence(record["evidence"], f"{label}.evidence")
+            budgets = contracts_by_digest[record["authorization_digest"]]["budgets"]
+            if (
+                budgets.get("attempt_limit_mode", "hard") == "advisory"
+                and record["number"] > budgets["attempts_per_root_cause"]
+                and "strategy_review" not in record
+            ):
+                raise ValueError(f"{label} requires a retry strategy review snapshot")
+            if "strategy_review" in record:
+                if index == 0:
+                    raise ValueError(f"{label}.strategy_review requires a previous attempt")
+                validate_retry_strategy(
+                    record["strategy_review"],
+                    key,
+                    record["number"],
+                    record["head"],
+                    record["authorization_digest"],
+                    records[index - 1]["recorded_at"],
+                    record["recorded_at"],
+                )
     for index, raw_record in enumerate(value["fix_commits"]):
         label = f"fix_commits[{index}]"
         record = require_record(
@@ -1109,24 +1177,61 @@ def command_attempt(args: argparse.Namespace) -> None:
         outcome = require_nonempty_string(args.outcome, "attempt outcome")
         evidence = require_evidence(args.evidence, "attempt evidence")
         attempts = value["attempts"].setdefault(key, [])
-        limit = authorization["contract"]["budgets"]["attempts_per_root_cause"]
-        if len(attempts) >= limit:
-            raise ValueError(f"attempt budget exhausted for root cause: {key}")
-        attempts.append(
-            {
-                "number": len(attempts) + 1,
-                "classification": args.classification,
-                "outcome": outcome,
-                "evidence": evidence,
-                "head": require_nonempty_string(
-                    args.head if args.head is not None else value.get("head"), "head revision"
-                ),
-                "authorization_digest": authorization["contract_digest"],
-                "recorded_at": now(),
-            }
+        budgets = authorization["contract"]["budgets"]
+        limit = budgets["attempts_per_root_cause"]
+        mode = budgets.get("attempt_limit_mode", "hard")
+        head = require_nonempty_string(
+            args.head if args.head is not None else value.get("head"), "head revision"
         )
+        attempt_at = now()
+        review = None
+        if len(attempts) >= limit:
+            if mode == "hard":
+                raise ValueError(f"attempt budget exhausted for root cause: {key}")
+            check_id = retry_strategy_check_id(key, len(attempts) + 1)
+            review = {"check_id": check_id, "check": value["checks"].get(check_id)}
+            try:
+                if head != value.get("head"):
+                    raise ValueError("retry strategy review requires the current run head")
+                validate_retry_strategy(
+                    review,
+                    key,
+                    len(attempts) + 1,
+                    head,
+                    authorization["contract_digest"],
+                    attempts[-1]["recorded_at"],
+                    attempt_at,
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"internal strategy review required: record a fresh passed check {check_id} "
+                    "for this head and contract; parent handles this gate without human reapproval"
+                ) from error
+        record = {
+            "number": len(attempts) + 1,
+            "classification": args.classification,
+            "outcome": outcome,
+            "evidence": evidence,
+            "head": head,
+            "authorization_digest": authorization["contract_digest"],
+            "recorded_at": attempt_at,
+        }
+        if review is not None:
+            record["strategy_review"] = review
+        attempts.append(record)
         append_history(value, "attempt_recorded", {"key": key, "number": len(attempts)})
         save(path, value)
+        if mode == "advisory" and len(attempts) >= limit:
+            print(
+                json.dumps(
+                    {
+                        "action": "strategy_review",
+                        "root_cause": key,
+                        "next_attempt": len(attempts) + 1,
+                        "check_id": retry_strategy_check_id(key, len(attempts) + 1),
+                    }
+                )
+            )
 
 
 def command_commit(args: argparse.Namespace) -> None:

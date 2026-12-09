@@ -1288,6 +1288,453 @@ class StateTest(unittest.TestCase):
         rejected = self.run_state("show", "--pr", PR, succeeds=False)
         self.assertIn("requires only unresolved matching blockers", rejected.stderr)
 
+    def start_retry_run(self, mode="advisory", deadline_seconds=3600):
+        self.initialize()
+        self.await_authorization()
+        contract = self.contract()
+        contract["budgets"].update(
+            attempts_per_root_cause=1,
+            total_fix_commits=1,
+            attempt_limit_mode=mode,
+            wall_clock_deadline=(
+                (
+                    dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=deadline_seconds)
+                ).isoformat()
+                if mode == "advisory"
+                else None
+            ),
+        )
+        self.authorize(contract)
+        self.run_state(
+            "transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix the failure."
+        )
+        return contract
+
+    def retry_attempt(self, key="parser", succeeds=True):
+        return self.run_state(
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            key,
+            "--classification",
+            "implementation",
+            "--outcome",
+            "Apply the evidence-backed approach.",
+            "--evidence",
+            "evidence://failure",
+            succeeds=succeeds,
+        )
+
+    def retry_review(self, number=2, key="parser", status="passed", head="abc123"):
+        return self.run_state(
+            "check",
+            "--pr",
+            PR,
+            "--id",
+            f"retry-strategy-{key}-{number}",
+            "--status",
+            status,
+            "--head",
+            head,
+            "--summary",
+            "Reassessed the invariant and selected a different bounded approach.",
+            "--evidence",
+            "evidence://strategy-model",
+        )
+
+    def test_advisory_threshold_requests_internal_review_without_expiring_authorization(self):
+        self.start_retry_run()
+        result = self.retry_attempt()
+        self.assertEqual(
+            {
+                "action": "strategy_review",
+                "root_cause": "parser",
+                "next_attempt": 2,
+                "check_id": "retry-strategy-parser-2",
+            },
+            json.loads(result.stdout),
+        )
+        original = self.state()
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.assertEqual(original, self.state())
+        self.assertEqual("active", original["authorization"]["status"])
+        self.assertEqual("LOCAL_VERIFY", original["state"])
+
+        for status in ("pending", "failed", "blocked", "inconclusive"):
+            with self.subTest(status=status):
+                self.retry_review(status=status)
+                self.assertIn(
+                    "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+                )
+                self.assertEqual(original["attempts"], self.state()["attempts"])
+        self.retry_review(head="another-head")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        review = self.state()["checks"]["retry-strategy-parser-2"]
+        self.retry_attempt()
+        value = self.state()
+        self.assertEqual([1, 2], [a["number"] for a in value["attempts"]["parser"]])
+        self.assertEqual(
+            {"check_id": "retry-strategy-parser-2", "check": review},
+            value["attempts"]["parser"][1]["strategy_review"],
+        )
+        self.retry_review(status="failed")
+        self.assertEqual(review, self.state()["attempts"]["parser"][1]["strategy_review"]["check"])
+        self.assertIn("retry-strategy-parser-3", self.retry_attempt(succeeds=False).stderr)
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertEqual([1, 2, 3], [a["number"] for a in self.state()["attempts"]["parser"]])
+        self.retry_attempt(key="another-root")
+        self.assertIn(
+            "retry-strategy-another-root-2",
+            self.retry_attempt(key="another-root", succeeds=False).stderr,
+        )
+
+    def test_advisory_review_cannot_be_preapproved_or_reused(self):
+        self.start_retry_run()
+        self.retry_review()
+        self.retry_attempt()
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.retry_review()
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.assertEqual(2, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_review_is_bound_to_root_head_and_contract(self):
+        contract = self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review(key="another-root")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        old_digest = self.state()["authorization"]["contract_digest"]
+        self.run_state(
+            "block",
+            "--pr",
+            PR,
+            "--kind",
+            "ESCALATED",
+            "--reason",
+            "Scope decision.",
+            "--evidence",
+            "evidence://decision",
+            "--option",
+            "Renew.",
+            "--recommendation",
+            "Renew within the same bounds.",
+            "--next-action",
+            "Wait.",
+        )
+        self.run_state(
+            "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+        )
+        self.await_authorization()
+        contract["scope"]["summary"] = "Renewed focused fix."
+        self.authorize(contract)
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        self.retry_attempt()
+        attempts = self.state()["attempts"]["parser"]
+        self.assertEqual(old_digest, attempts[0]["authorization_digest"])
+        self.assertNotEqual(old_digest, attempts[1]["authorization_digest"])
+        self.assertEqual(2, attempts[1]["number"])
+
+    def test_advisory_review_cannot_override_the_current_run_head(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "CI_CONVERGENCE",
+            "--head",
+            "def456",
+            "--next-action",
+            "Check the new head.",
+        )
+        rejected = self.run_state(
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            "parser",
+            "--classification",
+            "implementation",
+            "--head",
+            "abc123",
+            "--outcome",
+            "Use the stale head.",
+            "--evidence",
+            "evidence://stale",
+            succeeds=False,
+        )
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.assertEqual(1, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_mode_preserves_deadline_on_reviewed_attempt(self):
+        contract = self.start_retry_run(deadline_seconds=2)
+        self.retry_attempt()
+        self.retry_review()
+        deadline = dt.datetime.fromisoformat(contract["budgets"]["wall_clock_deadline"])
+        time.sleep(max(0, (deadline - dt.datetime.now(dt.timezone.utc)).total_seconds()) + 0.05)
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("deadline has passed", rejected.stderr)
+        value = self.state()
+        self.assertEqual("expired", value["authorization"]["status"])
+        self.assertEqual(1, len(value["attempts"]["parser"]))
+
+    def test_concurrent_advisory_attempts_cannot_reuse_one_review(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        arguments = [
+            sys.executable,
+            str(SCRIPT),
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            "parser",
+            "--classification",
+            "implementation",
+            "--outcome",
+            "Apply the new approach.",
+            "--evidence",
+            "evidence://strategy",
+        ]
+        processes = [
+            subprocess.Popen(
+                arguments,
+                env=self.environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            for _ in range(2)
+        ]
+        results = [process.communicate(timeout=10) for process in processes]
+        self.assertEqual([0, 2], sorted(process.returncode for process in processes))
+        self.assertTrue(any("retry-strategy-parser-3" in stderr for _, stderr in results))
+        self.assertEqual([1, 2], [a["number"] for a in self.state()["attempts"]["parser"]])
+
+    def test_explicit_hard_mode_still_rejects_reviewed_extra_attempt(self):
+        self.start_retry_run(mode="hard")
+        self.retry_attempt()
+        self.retry_review()
+        self.assertIn("attempt budget exhausted", self.retry_attempt(succeeds=False).stderr)
+        self.assertEqual(1, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_mode_preserves_commit_limit(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        self.run_state("commit", "--pr", PR, "--sha", "def456", "--summary", "Fix.")
+        rejected = self.run_state(
+            "commit", "--pr", PR, "--sha", "def789", "--summary", "Another fix.", succeeds=False
+        )
+        self.assertIn("fix-commit budget exhausted", rejected.stderr)
+        self.assertEqual(["def456"], [c["sha"] for c in self.state()["fix_commits"]])
+
+    def test_rejects_invalid_retry_mode_and_unbounded_advisory_contract(self):
+        self.initialize()
+        self.await_authorization()
+        original = self.state()
+        cases = [None, True, 1, "soft", [], {}]
+        for mode in cases:
+            with self.subTest(mode=mode):
+                contract = self.contract()
+                contract["budgets"]["attempt_limit_mode"] = mode
+                path = self.write_json("invalid-contract.json", contract)
+                rejected = self.run_state(
+                    "approve", "--pr", PR, "--contract", str(path), succeeds=False
+                )
+                self.assertIn("attempt_limit_mode", rejected.stderr)
+                self.assertNotIn("Traceback", rejected.stderr)
+                self.assertEqual(original, self.state())
+        contract = self.contract()
+        contract["budgets"]["attempt_limit_mode"] = "advisory"
+        path = self.write_json("unbounded-contract.json", contract)
+        rejected = self.run_state("approve", "--pr", PR, "--contract", str(path), succeeds=False)
+        self.assertIn("requires a wall-clock deadline", rejected.stderr)
+        self.assertEqual(original, self.state())
+
+    def test_requires_snapshot_under_each_attempts_historical_contract(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        for context in ("current", "archived"):
+            with self.subTest(context=context):
+                clean = self.state()
+                try:
+                    value = copy.deepcopy(clean)
+                    del value["attempts"]["parser"][1]["strategy_review"]
+                    state_path.write_text(json.dumps(value), encoding="utf-8")
+                    rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                    self.assertIn("requires a retry strategy review snapshot", rejected.stderr)
+                    value["attempts"]["parser"][1]["number"] = 1
+                    state_path.write_text(json.dumps(value), encoding="utf-8")
+                    rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                    self.assertIn("cumulative ordinal", rejected.stderr)
+                finally:
+                    state_path.write_text(json.dumps(clean), encoding="utf-8")
+                self.assertEqual(clean, self.state())
+            if context == "current":
+                self.run_state(
+                    "block",
+                    "--pr",
+                    PR,
+                    "--kind",
+                    "ESCALATED",
+                    "--reason",
+                    "Scope decision.",
+                    "--evidence",
+                    "evidence://decision",
+                    "--option",
+                    "Renew.",
+                    "--recommendation",
+                    "Renew.",
+                    "--next-action",
+                    "Wait.",
+                )
+                self.run_state(
+                    "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+                )
+                self.await_authorization()
+                contract = self.contract()
+                contract["budgets"]["attempts_per_root_cause"] = 20
+                self.authorize(contract)
+        self.assertNotIn("attempt_limit_mode", self.state()["authorization"]["contract"]["budgets"])
+        self.assertNotIn("strategy_review", self.state()["attempts"]["parser"][0])
+
+    def test_advisory_renewal_preserves_snapshot_free_legacy_attempts(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.retry_attempt()
+        self.retry_attempt()
+        original_attempts = self.state()["attempts"]
+        self.run_state(
+            "block",
+            "--pr",
+            PR,
+            "--kind",
+            "ESCALATED",
+            "--reason",
+            "Policy decision.",
+            "--evidence",
+            "evidence://decision",
+            "--option",
+            "Renew.",
+            "--recommendation",
+            "Renew.",
+            "--next-action",
+            "Wait.",
+        )
+        self.run_state(
+            "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+        )
+        self.await_authorization()
+        contract = self.contract()
+        contract["budgets"].update(
+            attempt_limit_mode="advisory",
+            attempts_per_root_cause=1,
+            wall_clock_deadline=(
+                dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)
+            ).isoformat(),
+        )
+        self.authorize(contract)
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.assertEqual(original_attempts, self.state()["attempts"])
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertEqual([1, 2, 3], [a["number"] for a in self.state()["attempts"]["parser"]])
+
+    def test_strategy_review_must_not_follow_its_consuming_attempt(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        clean = self.state()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        attempt = clean["attempts"]["parser"][1]
+        consuming_at = dt.datetime.fromisoformat(attempt["recorded_at"].replace("Z", "+00:00"))
+        for stamp in (
+            (consuming_at + dt.timedelta(microseconds=1)).isoformat(),
+            "2999-01-01T00:00:00Z",
+        ):
+            with self.subTest(stamp=stamp):
+                value = copy.deepcopy(clean)
+                value["attempts"]["parser"][1]["strategy_review"]["check"]["recorded_at"] = stamp
+                state_path.write_text(json.dumps(value), encoding="utf-8")
+                rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                self.assertIn("between the previous and consuming attempts", rejected.stderr)
+        value = copy.deepcopy(clean)
+        value["attempts"]["parser"][1]["strategy_review"]["check"]["recorded_at"] = attempt[
+            "recorded_at"
+        ]
+        state_path.write_text(json.dumps(value), encoding="utf-8")
+        self.assertEqual(value, self.state())
+
+    def test_future_dated_strategy_check_cannot_authorize_an_attempt(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        value = self.state()
+        value["checks"]["retry-strategy-parser-2"]["recorded_at"] = "2999-01-01T00:00:00Z"
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        state_path.write_text(json.dumps(value), encoding="utf-8")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.assertEqual(value, self.state())
+
+    def test_rejects_corrupted_strategy_review_snapshots(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        clean = self.state()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        for field, replacement in (
+            ("check_id", "retry-strategy-another-root-2"),
+            ("status", "failed"),
+            ("head", "wrong-head"),
+            ("authorization_digest", "wrong-digest"),
+            ("evidence", []),
+            ("recorded_at", clean["attempts"]["parser"][0]["recorded_at"]),
+        ):
+            with self.subTest(field=field):
+                value = copy.deepcopy(clean)
+                snapshot = value["attempts"]["parser"][1]["strategy_review"]
+                if field == "check_id":
+                    snapshot[field] = replacement
+                else:
+                    snapshot["check"][field] = replacement
+                state_path.write_text(json.dumps(value), encoding="utf-8")
+                self.assertNotEqual(
+                    0, self.run_state("show", "--pr", PR, succeeds=False).returncode
+                )
+        state_path.write_text(json.dumps(clean), encoding="utf-8")
+        self.assertEqual(clean, self.state())
+
     def test_enforces_attempt_and_commit_budgets(self):
         self.initialize()
         self.await_authorization()
