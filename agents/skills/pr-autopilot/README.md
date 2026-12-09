@@ -19,7 +19,7 @@ Install the required background-worker extension, then reload Pi:
 pi install npm:pi-subagents
 ```
 
-Version 0.90.0 or newer is required. Verify that Pi exposes `subagent` (or its `subagents_enable` loader) and `contact_supervisor`; see [pi-subagents](https://github.com/nicobailon/pi-subagents). This skill uses Pi's `disable-model-invocation` field to require explicit invocation. Other harnesses are unsupported unless they provide equivalent asynchronous launch, retained-run resume, and supervisor-contact primitives.
+Version 0.90.0 or newer is required. Verify that Pi exposes `subagent` (or its `subagents_enable` loader), `contact_supervisor`, and `subagent_supervisor`; see [pi-subagents](https://github.com/nicobailon/pi-subagents). This skill uses Pi's `disable-model-invocation` field to require explicit invocation. Other harnesses are unsupported unless they provide equivalent asynchronous launch, retained-run resume, and supervisor-contact primitives.
 
 ## Use
 
@@ -30,6 +30,8 @@ Explicit invocation is required because the skill can authorize repository mutat
 ```
 
 The skill first performs read-only discovery and presents an authorization contract. After explicit approval, it atomically reserves one worker/worktree lease, launches the convergence loop through `subagent(..., async: true)`, and returns the run ID so the main session remains available. It autonomously owns implementation choices, internal design decisions, regression coverage, and evidence-backed review responses within that contract, using parent consultation or independent review without new human approval. Initial PR-specific approval and narrower existing contracts remain binding. Merge stays forbidden; production changes, force-pushes, scope/intent changes, security-policy changes, and weakened checks remain human-controlled by default.
+
+After that initial approval, internal review gates and routine convergence are unattended: the parent dispatches independent reviews, evaluates the candidate-bound verdict, and releases the worker automatically. The user does not need to ask for status, approve each technical gate, or reauthorize actions already permitted by the contract. Only actual authorization boundaries, exhausted budgets, or unresolved blockers require intervention; required human merge approval remains separate from technical PASS. This relies on the harness's native wake-up and supervisor-reply support, not a background listener invented by the skill.
 
 Convergence workers explicitly receive a two-hour runtime on launch and resume, with a best-effort checkpoint request five minutes before timeout. This avoids the harness's 30-minute fallback while preserving any earlier contract deadline, bounded waits, lease heartbeats, and retry/commit budgets; it does not authorize indefinite restarts.
 

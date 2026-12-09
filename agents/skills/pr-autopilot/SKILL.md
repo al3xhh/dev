@@ -2,7 +2,7 @@
 name: pr-autopilot
 description: "Runs a user-owned GitHub pull request toward technical PASS in a background worker under one explicitly approved authorization contract. Use only when the user explicitly invokes PR Autopilot for a specific pull request."
 disable-model-invocation: true
-compatibility: "Requires Python 3.10+, POSIX, and Pi with pi-subagents 0.90.0+ exposing subagent and contact_supervisor."
+compatibility: "Requires Python 3.10+, POSIX, and Pi with pi-subagents 0.90.0+ exposing subagent, contact_supervisor, and subagent_supervisor."
 ---
 
 # PR Autopilot
@@ -32,7 +32,20 @@ Keep contract presentation and approval in the main session. Once an active cont
 
 Set both runtime options explicitly on every convergence-worker launch and resume: allow two hours for CI/review convergence and request a checkpoint five minutes before timeout rather than inheriting the harness's 30-minute fallback. At the checkpoint, start no new work; finish the current tool call and report changed files, validation results, PR/head state, and remaining work. This is a best-effort checkpoint, not a guarantee against interruption. The worker must honor any earlier contract deadline; neither a longer runtime nor a resume extends authorization, renews retry/commit budgets, or replaces bounded event waits and lease heartbeats. Follow the harness's failure-recovery rules after a timeout; do not silently restart indefinitely.
 
-If `subagent` or `contact_supervisor` is unavailable, disclose that limitation and ask before running synchronously.
+If `subagent`, `contact_supervisor`, or `subagent_supervisor` is unavailable, disclose that limitation and ask before running synchronously.
+
+## Unattended orchestration
+
+After initial PR-specific contract approval, the worker and parent are responsible for the entire authorized path to technical PASS. Do not make the user ask for status, notice a waiting child, choose an implementation, approve an internal review gate, or repeat permission for an authorized commit, push, review reply, thread resolution, or rereview request. Progress reports are informational, not approval gates.
+
+When an independent review or parent engineering decision is needed:
+
+1. The worker checkpoints the candidate diff, exact revision, validation evidence, and requested gate; renews its lease to cover the bounded consultation plus a margin; and uses `contact_supervisor` with `reason: "need_decision"` to wait for the parent. Clearly label it an internal engineering gate, not a human-approval request. A `progress_update` is informational and must not be followed by a sleep/poll loop awaiting a decision.
+2. The parent handles the request automatically, launching a read-only reviewer when required and preserving one writer/build owner. It records the candidate identity so a review cannot clear a different or subsequently modified diff.
+3. On the reviewer's native completion notice, the parent evaluates the verdict, records the evidence, and replies to the worker through `subagent_supervisor` using the matching request ID. Accepted findings return to the worker for fixes and proportionate revalidation/review; a clear gate releases the worker to continue under its existing contract. Never forward an ordinary technical gate to the user.
+4. The worker verifies that approval still applies to its unchanged candidate, then continues immediately. Only a genuine stop condition below is a human gate. Do not enter `BLOCKED` or `ESCALATED` merely to wait for an internal review or normal CI/review completion.
+
+For pending external checks/reviews, use available bounded event listeners and re-fetch authoritative state after wake-up or timeout. A listener timeout alone is not failure or a reason to ask the user; continue within the approved budgets and deadline. If a child exits, times out, or fails, the parent must reconcile its status, lease, partial diff, and in-flight tools and apply permitted harness recovery without waiting for a user status request. Do not retry indefinitely, invent a listener, launch a competing writer, or revive expired authorization. If automatic wake-up/resumption is unavailable, disclose the limitation rather than promising unattended progress.
 
 ## Technical decision ownership
 

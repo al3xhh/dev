@@ -55,6 +55,8 @@ The state helper accepts the equivalent JSON object and rejects missing, unknown
 
 The default contract delegates ordinary technical decisions within its existing boundaries to the worker and parent: implementation choices, internal design changes, necessary refactoring, regression tests, and evidence-backed review responses. No separate permission field or state-schema change is needed; these are exercises of `edit_in_scope`, not additional powers. Choose allowed paths broad enough to cover the affected component and its tests without authorizing unrelated code.
 
+Approval also delegates orchestration of those decisions: internal review dispatch and acceptance, engineering handoffs, routine authorized commits/pushes, review-thread handling, rereview requests, and bounded CI/review waits must not depend on another user prompt. The parent owns internal gates and replies to the worker automatically. A missing permission remains a boundary; this delegation does not turn a false permission into a true one.
+
 Do not put blanket "design changes", "technical decisions", or "test expectations" in a new contract's escalation list. Distinguish internal engineering work from changes to user intent, public contracts, authorization policy, or required checks. An incorrect fixture or expectation may be corrected when source/specification evidence proves the intended behavior is unchanged; never weaken a valid assertion to obtain PASS.
 
 Existing narrower contracts remain binding until the user explicitly approves a replacement. A skill update does not retroactively grant permissions or revive expired authorization. Initial approval is still required for each exact pull request; technical autonomy is not blanket approval for other pull requests.

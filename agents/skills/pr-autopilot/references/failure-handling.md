@@ -41,6 +41,12 @@ Escalate when:
 - the failure requires an unapproved environment mutation;
 - evidence from authoritative sources conflicts.
 
+## Asynchronous waits and handoffs
+
+A pending CI check, pending automated review, internal engineering gate, or bounded listener timeout is not by itself a failure, missing prerequisite, or reason to involve the user. Continue through bounded event waits and authoritative reconciliation while authorization and budgets remain valid. Use the parent-owned gate protocol in `SKILL.md`; never leave an informational progress update waiting for the user to trigger an internal review.
+
+On a child runtime failure, the parent captures the exact failure and partial-work state, confirms writer/tool liveness, and follows the harness's permitted recovery rules automatically within the active contract. Preserve attempts and evidence; inspect in-flight mutations before retrying. Do not switch execution mechanisms, grant new permissions, extend a contract deadline, or loop through unlimited restarts. An actual stop condition still requires a truthful escalation.
+
 ## Tests and checks
 
 Never make a pull request pass by:

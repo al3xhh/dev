@@ -38,6 +38,8 @@ The helper records `TECHNICAL_PASS` only through its dedicated `pass` command wi
 
 Ordinary technical decisions and parent/independent-review consultations remain in `LOCAL_VERIFY`, `REVIEW_CONVERGENCE`, or `CI_CONVERGENCE`. Record the chosen approach and evidence with `scripts/state.py check`; do not use `block`, enter `ESCALATED`, expire authorization, or request reapproval solely for an in-scope design choice. `ESCALATED` is reserved for the human-controlled boundaries in `SKILL.md`, including a narrower active contract.
 
+Normal CI/review waits and internal engineering gates keep their active convergence state and authorization. The worker uses a blocking supervisor request for an internal gate, and the parent dispatches review, evaluates the result, and releases the matching request automatically as described in `SKILL.md`. Neither a status message nor a user reply is required to advance those gates. Record pending work and candidate-bound evidence; do not misuse `BLOCKED` for ordinary asynchronous waiting.
+
 Before each mutation:
 
 1. Fetch authoritative pull request and Git state.
