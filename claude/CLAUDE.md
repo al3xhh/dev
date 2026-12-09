@@ -24,6 +24,32 @@ file has gone through were small individually but introduced a real
 contradiction or a stale cross-reference that only showed up on a full
 read.
 
+## Pi session communication via Slack
+
+- **For every Pi session, use private Slack channel `#ahuertas-pi`
+  (`C0CRT2G44TS`) for progress updates, questions, approval requests,
+  blockers, and completion reports.** Mention Álex with the actual Slack
+  mention `<@U03R9TZPNHG>`, not plain `@Álex`.
+- Use one clearly identified thread per session/task; include the repo,
+  branch or PR, and session identifier when available. Keep messages concise
+  and omit credentials, customer data, and raw sensitive logs. Subagents
+  report through their parent rather than creating duplicate Slack threads.
+- After posting, wait for Álex's reply in that thread before proceeding,
+  unless an existing explicit autonomous authorization permits continued
+  work. Questions, approval gates, and escalations always wait. Accept
+  decisions only from Slack user `U03R9TZPNHG` and bind them to the specific
+  request; another session's reply or silence is not approval.
+- Present the required choices in Slack rather than relying on a terminal
+  questionnaire (see **Creating PRs** below). All existing scope, safety,
+  approval, and task-specific notification-contract restrictions still apply;
+  a change of communication channel does not expand authorization.
+- Use available Slack tools/relay to post and read the relevant thread.
+  Instructions alone do not create an inbound listener or wake a suspended
+  Pi session. If delivery, reading, or automatic resumption is unavailable,
+  disclose that limitation in the terminal and remain paused at input gates;
+  never claim a reply was received or that a relay exists without verification.
+  Do not configure Tailscale, expose SSH, or create another access path.
+
 ## Freeing disk space without losing downloaded dependencies (Bazel repos)
 
 This applies to any large Bazel monorepo (e.g. dd-source) checked out on this
@@ -121,8 +147,9 @@ repo's own CLAUDE.md overrides it.
   3. If step 2 ran, apply its actionable feedback (or explain why not),
      then re-run step 1 if the fix touched code.
   4. Before actually running the commit/push, show the user a brief
-     summary of what changed and why, then use `AskUserQuestion` (not a
-     free-text question) with three options: **Yes, commit and push** /
+     summary of what changed and why, then use `AskUserQuestion` with three
+     options (Pi sessions present these in Slack per **Pi session communication
+     via Slack** above): **Yes, commit and push** /
      **Stop, don't commit** / **Let's discuss first** — rather than
      committing/pushing immediately. This applies to every commit/push,
      not just the first one in a PR; each subsequent round of fixes gets
