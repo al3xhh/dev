@@ -13,6 +13,7 @@ A pull request has a technical PASS only when every required condition below is 
    - Focused tests for the changed behavior pass.
    - Required build or static checks pass.
    - A proportionate blast-radius check passes.
+   - Implementation/remediation coverage is recorded for the exact candidate using `remediation-model.md`; relevant invariants and neighboring cases have sufficient evidence. A large passing-test count or a clear review alone does not close required coverage gaps.
 
 3. **Remote checks**
    - Every required check is successful.

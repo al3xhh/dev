@@ -41,7 +41,7 @@ After initial PR-specific contract approval, the worker and parent are responsib
 When an independent review or parent engineering decision is needed:
 
 1. The worker checkpoints the candidate diff, exact revision, validation evidence, and requested gate; renews its lease to cover the bounded consultation plus a margin; and uses `contact_supervisor` with `reason: "need_decision"` to wait for the parent. Clearly label it an internal engineering gate, not a human-approval request. A `progress_update` is informational and must not be followed by a sleep/poll loop awaiting a decision.
-2. The parent handles the request automatically, launching a read-only reviewer when required and preserving one writer/build owner. It records the candidate identity so a review cannot clear a different or subsequently modified diff.
+2. The parent handles the request automatically, launching a read-only reviewer when required and preserving one writer/build owner. It records the candidate identity so a review cannot clear a different or subsequently modified diff. Include the correctness model, regression matrix, and adversarial brief from `references/remediation-model.md`; require review of the affected invariants and surrounding implementation, not just the newest patch.
 3. On the reviewer's native completion notice, the parent evaluates the verdict, records the evidence, and replies to the worker through `subagent_supervisor` using the matching request ID. Accepted findings return to the worker for fixes and proportionate revalidation/review; a clear gate releases the worker to continue under its existing contract. Never forward an ordinary technical gate to the user.
 4. The worker verifies that approval still applies to its unchanged candidate, then continues immediately. Only a genuine stop condition below is a human gate. Do not enter `BLOCKED` or `ESCALATED` merely to wait for an internal review or normal CI/review completion.
 
@@ -57,6 +57,8 @@ This delegation does not expand allowed paths, authorize new product behavior, o
 
 ## Execute the convergence loop
 
+Read `references/remediation-model.md` before the first implementation or remediation round. Maintain one proportionate, candidate-bound correctness model and regression matrix across rounds. Address each failure class and its relevant neighboring cases, not only the reported example; record coverage evidence with the existing `check` command. This does not authorize broader scope, extra retries, or an additional agent for every small fix.
+
 After contract approval, continue without requesting permission for each routine action that the contract explicitly allows:
 
 1. Verify the exact repository, pull request, branch, base, and head before editing.
@@ -64,8 +66,8 @@ After contract approval, continue without requesting permission for each routine
 3. Run the repository's documented formatting, focused tests, build checks, and one proportionate blast-radius check.
 4. Inspect automated and human review findings. Address every actionable finding or escalate disagreements that the contract does not authorize resolving.
 5. Inspect complete CI output. Diagnose the root cause before changing code.
-6. Apply the smallest in-scope fix. Do not weaken tests, bypass hooks, suppress findings, or broaden scope to make a check green.
-7. Re-run the affected checks and required blast-radius check.
+6. Apply the smallest in-scope fix that closes the identified failure class. Update the model's relevant neighboring cases and unsupported-input boundaries. Do not weaken tests, bypass hooks, suppress findings, or broaden scope to make a check green.
+7. Re-run the affected checks and required blast-radius check. Verify the fixtures exercise the intended branch and the tests check actual behavior; a growing passing-test count is not evidence that the matrix is covered.
 8. Commit atomically and push normally only when authorized. Record each fix commit with `scripts/state.py commit` before continuing. Never force-push unless the active contract explicitly authorizes it.
 9. Complete the mandatory post-push thread checkpoint below before another edit, fix commit, or CI/review wait. Once every finding in the current round is addressed, use the repository-documented mechanism to request another review explicitly; a push alone is not a rereview request.
 10. Watch the resulting checks with bounded waits only after that checkpoint passes. Do not busy-wait indefinitely.

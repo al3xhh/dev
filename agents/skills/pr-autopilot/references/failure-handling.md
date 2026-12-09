@@ -24,8 +24,8 @@ Do not classify a failure as infrastructure or flaky from a truncated log, resem
 2. Identify the smallest root-cause key that groups genuinely equivalent failures.
 3. Record the evidence and current attempt count.
 4. Confirm the fix is within the authorization contract. Choose and record the technical approach autonomously; consult the parent or an independent reviewer when useful without entering `ESCALATED`.
-5. Apply the smallest viable fix.
-6. Run the directly affected check and one proportionate blast-radius check.
+5. Follow `remediation-model.md`: update the existing correctness model, map the finding to its invariant and relevant neighboring cases, then apply the smallest viable class-level fix. A sibling finding after independent clearance requires revisiting that invariant, not resetting its root key or only patching the latest example.
+6. Run the directly affected check and one proportionate blast-radius check. Verify fixtures exercise the intended branch and record which matrix rows the evidence proves; use authoritative semantics rather than duplicating an unverified production assumption in the expected value.
 7. Commit and push only when both pass and the contract permits it.
 8. Complete `SKILL.md`'s mandatory post-push thread checkpoint: direct replies, explicit resolution where supported and authorized, re-fetch verification, and durable evidence for every finding fixed by that push. Do this before another fix or external wait, even if a new finding has arrived.
 9. Once all findings in the current round are addressed, explicitly request the repository's documented rereview, then observe the new remote result before declaring remediation successful.
