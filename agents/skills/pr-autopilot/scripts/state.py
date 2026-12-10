@@ -217,11 +217,13 @@ def append_history(value: dict[str, Any], event: str, details: dict[str, Any]) -
     value.setdefault("history", []).append({"at": now(), "event": event, **details})
 
 
-def require_exact_fields(value: Any, expected: set[str], label: str) -> dict[str, Any]:
+def require_exact_fields(
+    value: Any, expected: set[str], label: str, optional: set[str] | None = None
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be an object")
     missing = sorted(expected - value.keys())
-    extra = sorted(value.keys() - expected)
+    extra = sorted(value.keys() - expected - (optional or set()))
     if missing or extra:
         messages = []
         if missing:
@@ -312,12 +314,19 @@ def validate_contract(contract: Any, pr: str) -> dict[str, Any]:
     if permissions["mutate_test_environment"] and not permissions["run_integration_tests"]:
         raise ValueError("mutate_test_environment requires run_integration_tests")
 
-    budgets = require_exact_fields(contract["budgets"], BUDGET_FIELDS, "budgets")
+    budgets = require_exact_fields(
+        contract["budgets"], BUDGET_FIELDS, "budgets", optional={"attempt_limit_mode"}
+    )
+    mode = budgets.get("attempt_limit_mode", "hard")
+    if mode not in ("hard", "advisory"):
+        raise ValueError("budgets.attempt_limit_mode must be hard or advisory")
     for name in ("attempts_per_root_cause", "total_fix_commits"):
         budget = budgets[name]
         if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
             raise ValueError(f"budgets.{name} must be a positive integer")
     deadline = budgets["wall_clock_deadline"]
+    if mode == "advisory" and deadline is None:
+        raise ValueError("advisory attempt_limit_mode requires a wall-clock deadline")
     if deadline is not None:
         require_nonempty_string(deadline, "budgets.wall_clock_deadline")
         parse_deadline(deadline)
@@ -513,6 +522,39 @@ def validate_result_record(value: Any, label: str) -> None:
         require_evidence(record["evidence"], f"{label}.evidence")
 
 
+def retry_strategy_check_id(key: str, number: int) -> str:
+    return f"retry-strategy-{key}-{number}"
+
+
+def validate_retry_strategy(
+    review: Any,
+    key: str,
+    number: int,
+    head: str,
+    digest: str,
+    previous_attempt_at: str,
+    consuming_attempt_at: str,
+) -> None:
+    label = "retry strategy review"
+    review = require_exact_fields(review, {"check_id", "check"}, label)
+    check = review["check"]
+    validate_result_record(check, label)
+    if (
+        review["check_id"] != retry_strategy_check_id(key, number)
+        or check["status"] != "passed"
+        or check["head"] != head
+        or check["authorization_digest"] != digest
+        or parse_deadline(check["recorded_at"], f"{label}.recorded_at")
+        <= parse_deadline(previous_attempt_at, "previous attempt recorded_at")
+        or parse_deadline(check["recorded_at"], f"{label}.recorded_at")
+        > parse_deadline(consuming_attempt_at, "consuming attempt recorded_at")
+    ):
+        raise ValueError(
+            "retry strategy review must fall between the previous and consuming attempts "
+            "and match root, number, head, and contract"
+        )
+
+
 def validate_state(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("run state must be a JSON object")
@@ -596,6 +638,11 @@ def validate_state(value: Any) -> dict[str, Any]:
                 validate_result_record(record, f"{label}.records.{key}")
                 if record["authorization_digest"] not in known_authorization_digests:
                     raise ValueError(f"{label}.records.{key}.authorization_digest is unknown")
+    contracts_by_digest = {
+        record["contract_digest"]: record["contract"]
+        for record in value["authorization_history"]
+        + ([value["authorization"]] if value["authorization"] is not None else [])
+    }
     for key, records in value["attempts"].items():
         require_nonempty_string(key, "attempt key")
         if not isinstance(records, list):
@@ -617,6 +664,8 @@ def validate_state(value: Any) -> dict[str, Any]:
             )
             if isinstance(record["number"], bool) or not isinstance(record["number"], int) or record["number"] <= 0:
                 raise ValueError(f"{label}.number must be a positive integer")
+            if record["number"] != index + 1:
+                raise ValueError(f"{label}.number must match its cumulative ordinal")
             classification = require_nonempty_string(record["classification"], f"{label}.classification")
             if classification not in CLASSIFICATIONS:
                 raise ValueError(f"{label}.classification is invalid")
@@ -625,6 +674,25 @@ def validate_state(value: Any) -> dict[str, Any]:
             if record["authorization_digest"] not in known_authorization_digests:
                 raise ValueError(f"{label}.authorization_digest is unknown")
             require_evidence(record["evidence"], f"{label}.evidence")
+            budgets = contracts_by_digest[record["authorization_digest"]]["budgets"]
+            if (
+                budgets.get("attempt_limit_mode", "hard") == "advisory"
+                and record["number"] > budgets["attempts_per_root_cause"]
+                and "strategy_review" not in record
+            ):
+                raise ValueError(f"{label} requires a retry strategy review snapshot")
+            if "strategy_review" in record:
+                if index == 0:
+                    raise ValueError(f"{label}.strategy_review requires a previous attempt")
+                validate_retry_strategy(
+                    record["strategy_review"],
+                    key,
+                    record["number"],
+                    record["head"],
+                    record["authorization_digest"],
+                    records[index - 1]["recorded_at"],
+                    record["recorded_at"],
+                )
     for index, raw_record in enumerate(value["fix_commits"]):
         label = f"fix_commits[{index}]"
         record = require_record(
@@ -861,48 +929,117 @@ def command_worker_release(args: argparse.Namespace) -> None:
 
 
 def command_notification_claim(args: argparse.Namespace) -> None:
-    path = state_path(args.pr)
-    claim_id = require_nonempty_string(args.claim_id, "notification claim id")
-    with locked(path):
-        value = load(path)
-        if value["state"] != "TECHNICAL_PASS":
-            raise ValueError("PASS notification requires TECHNICAL_PASS")
-        authorization = value["authorization"]
-        if authorization is None or authorization["status"] != "expired":
-            raise ValueError("PASS notification requires the expired final authorization")
-        if not authorization["contract"]["permissions"]["post_pass_notification"]:
-            raise ValueError("the final contract does not authorize a PASS notification")
-        if value["final_verdict"]["authorization_digest"] != authorization["contract_digest"]:
-            raise ValueError("final verdict belongs to another authorization")
-        if value["pass_notification"] is not None:
-            raise ValueError("a PASS notification has already been claimed")
-        value["pass_notification"] = {
-            "claim_id": claim_id,
-            "status": "claimed",
-            "authorization_digest": authorization["contract_digest"],
-            "verdict_digest": value["final_verdict"]["verdict_digest"],
-            "claimed_at": now(),
-        }
-        append_history(value, "pass_notification_claimed", {"claim_id": claim_id})
-        save(path, value)
+    raise ValueError(
+        "PASS notifications are disabled; report technical PASS in the invoking chat"
+    )
 
 
 def command_notification_complete(args: argparse.Namespace) -> None:
+    raise ValueError(
+        "PASS notifications are disabled; historical notification state is read-only"
+    )
+
+
+def resume_plan(value: dict[str, Any], observed_head: str, worker_status: str) -> dict[str, Any]:
+    timestamp = now_datetime()
+    authorization = active_authorization(value)
+    budget = authorization["contract"]["budgets"] if authorization else None
+    deadline = budget["wall_clock_deadline"] if budget else None
+    deadline_passed = deadline is not None and timestamp >= parse_deadline(deadline)
+    worker = value["worker_claim"]
+    result = {
+        "state": value["state"],
+        "stored_head": value.get("head"),
+        "observed_head": observed_head,
+        "authorization_active": authorization is not None and not deadline_passed,
+        "authorization_digest": authorization["contract_digest"] if authorization else None,
+        "deadline": deadline,
+        "fix_commits_remaining": (
+            max(0, budget["total_fix_commits"] - len(value["fix_commits"]))
+            if budget
+            else None
+        ),
+        "worker": worker,
+        "worker_lease_expired": (
+            timestamp >= parse_deadline(worker["expires_at"], "worker_claim.expires_at")
+            if worker
+            else None
+        ),
+    }
+
+    def decision(owner: str, action: str, reason: str) -> dict[str, Any]:
+        return {**result, "owner": owner, "action": action, "reason": reason}
+
+    head_changed = value.get("head") != observed_head
+    if value["state"] == "TECHNICAL_PASS":
+        if head_changed:
+            return decision(
+                "parent",
+                "reconcile_terminal_changed_head",
+                "the remote head changed after technical PASS was recorded",
+            )
+        return decision("parent", "report_technical_pass", "technical PASS is already recorded")
+    if value["state"] in {"BLOCKED", "ESCALATED", "CANCELLED"}:
+        return decision("human", "review_stop_record", "the prior run stopped explicitly")
+    if authorization is None:
+        return decision("human", "request_authorization", "no active contract remains")
+    if deadline_passed:
+        return decision("human", "request_authorization", "the approved deadline elapsed")
+    if worker is not None:
+        if worker["run_id"] is None:
+            return decision(
+                "parent",
+                "inspect_subagent_fleet",
+                "a worker was claimed but its launch result was not attached",
+            )
+        if worker_status == "running":
+            if head_changed:
+                return decision(
+                    "parent",
+                    "resume_worker_for_changed_head",
+                    "the live retained worker must reconcile the changed remote head",
+                )
+            return decision(
+                "parent", "resume_or_wait_existing_worker", "the retained worker is still live"
+            )
+        if worker_status == "unknown":
+            return decision(
+                "parent",
+                "inspect_worker_status",
+                "worker liveness must be established before recovery",
+            )
+        return decision(
+            "parent",
+            "reconcile_finished_worker",
+            f"the attached worker is {worker_status}; inspect partial work before releasing its claim",
+        )
+    if head_changed:
+        return decision(
+            "parent",
+            "reconcile_changed_head",
+            "the authoritative remote head differs from the stored candidate",
+        )
+    if value["state"] == "AWAITING_AUTHORIZATION":
+        return decision(
+            "parent",
+            "enter_local_verify",
+            "the contract is active but the convergence state has not started",
+        )
+    return decision("parent", "claim_and_launch_worker", "no worker owns the active run")
+
+
+def command_resume_plan(args: argparse.Namespace) -> None:
     path = state_path(args.pr)
-    claim_id = require_nonempty_string(args.claim_id, "notification claim id")
-    summary = require_nonempty_string(args.summary, "notification result summary")
+    observed_head = require_nonempty_string(args.observed_head, "observed head")
     with locked(path):
         value = load(path)
-        notification = value["pass_notification"]
-        if notification is None or notification["claim_id"] != claim_id:
-            raise ValueError("PASS notification claim does not match")
-        if notification["status"] != "claimed":
-            raise ValueError("PASS notification claim is already complete")
-        notification["status"] = args.status
-        notification["completed_at"] = now()
-        notification["summary"] = summary
-        append_history(value, "pass_notification_completed", {"claim_id": claim_id, "status": args.status})
-        save(path, value)
+        print(
+            json.dumps(
+                resume_plan(value, observed_head, args.worker_status),
+                indent=2,
+                sort_keys=True,
+            )
+        )
 
 
 def command_path(args: argparse.Namespace) -> None:
@@ -957,6 +1094,10 @@ def command_approve(args: argparse.Namespace) -> None:
     contract_path = Path(args.contract).expanduser()
     with contract_path.open(encoding="utf-8") as handle:
         contract = validate_contract(json.load(handle), args.pr)
+    if contract["permissions"]["post_pass_notification"]:
+        raise ValueError(
+            "post_pass_notification is disabled; Autopilot reports only in the invoking chat"
+        )
     with locked(path):
         value = load(path)
         if value["state"] != "AWAITING_AUTHORIZATION":
@@ -1109,24 +1250,61 @@ def command_attempt(args: argparse.Namespace) -> None:
         outcome = require_nonempty_string(args.outcome, "attempt outcome")
         evidence = require_evidence(args.evidence, "attempt evidence")
         attempts = value["attempts"].setdefault(key, [])
-        limit = authorization["contract"]["budgets"]["attempts_per_root_cause"]
-        if len(attempts) >= limit:
-            raise ValueError(f"attempt budget exhausted for root cause: {key}")
-        attempts.append(
-            {
-                "number": len(attempts) + 1,
-                "classification": args.classification,
-                "outcome": outcome,
-                "evidence": evidence,
-                "head": require_nonempty_string(
-                    args.head if args.head is not None else value.get("head"), "head revision"
-                ),
-                "authorization_digest": authorization["contract_digest"],
-                "recorded_at": now(),
-            }
+        budgets = authorization["contract"]["budgets"]
+        limit = budgets["attempts_per_root_cause"]
+        mode = budgets.get("attempt_limit_mode", "hard")
+        head = require_nonempty_string(
+            args.head if args.head is not None else value.get("head"), "head revision"
         )
+        attempt_at = now()
+        review = None
+        if len(attempts) >= limit:
+            if mode == "hard":
+                raise ValueError(f"attempt budget exhausted for root cause: {key}")
+            check_id = retry_strategy_check_id(key, len(attempts) + 1)
+            review = {"check_id": check_id, "check": value["checks"].get(check_id)}
+            try:
+                if head != value.get("head"):
+                    raise ValueError("retry strategy review requires the current run head")
+                validate_retry_strategy(
+                    review,
+                    key,
+                    len(attempts) + 1,
+                    head,
+                    authorization["contract_digest"],
+                    attempts[-1]["recorded_at"],
+                    attempt_at,
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"internal strategy review required: record a fresh passed check {check_id} "
+                    "for this head and contract; parent handles this gate without human reapproval"
+                ) from error
+        record = {
+            "number": len(attempts) + 1,
+            "classification": args.classification,
+            "outcome": outcome,
+            "evidence": evidence,
+            "head": head,
+            "authorization_digest": authorization["contract_digest"],
+            "recorded_at": attempt_at,
+        }
+        if review is not None:
+            record["strategy_review"] = review
+        attempts.append(record)
         append_history(value, "attempt_recorded", {"key": key, "number": len(attempts)})
         save(path, value)
+        if mode == "advisory" and len(attempts) >= limit:
+            print(
+                json.dumps(
+                    {
+                        "action": "strategy_review",
+                        "root_cause": key,
+                        "next_attempt": len(attempts) + 1,
+                        "check_id": retry_strategy_check_id(key, len(attempts) + 1),
+                    }
+                )
+            )
 
 
 def command_commit(args: argparse.Namespace) -> None:
@@ -1201,6 +1379,23 @@ def build_parser() -> argparse.ArgumentParser:
     show_parser.add_argument("--pr", required=True)
     show_parser.set_defaults(func=command_show)
 
+    resume_parser = subparsers.add_parser(
+        "resume-plan", help="report the safe owner and next recovery action without mutation"
+    )
+    resume_parser.add_argument("--pr", required=True)
+    resume_parser.add_argument(
+        "--observed-head",
+        required=True,
+        help="current remote head fetched from GitHub by the caller",
+    )
+    resume_parser.add_argument(
+        "--worker-status",
+        choices=("unknown", "running", "finished", "failed", "not_found"),
+        default="unknown",
+        help="authoritative attached subagent status, when known",
+    )
+    resume_parser.set_defaults(func=command_resume_plan)
+
     approve_parser = subparsers.add_parser("approve", help="record an approved JSON contract")
     approve_parser.add_argument("--pr", required=True)
     approve_parser.add_argument("--contract", required=True)
@@ -1232,14 +1427,14 @@ def build_parser() -> argparse.ArgumentParser:
     worker_release_parser.set_defaults(func=command_worker_release)
 
     notification_claim_parser = subparsers.add_parser(
-        "notification-claim", help="claim the one authorized PASS notification"
+        "notification-claim", help="reject legacy external PASS notifications"
     )
     notification_claim_parser.add_argument("--pr", required=True)
     notification_claim_parser.add_argument("--claim-id", required=True)
     notification_claim_parser.set_defaults(func=command_notification_claim)
 
     notification_complete_parser = subparsers.add_parser(
-        "notification-complete", help="record the PASS notification result"
+        "notification-complete", help="reject legacy external PASS notification updates"
     )
     notification_complete_parser.add_argument("--pr", required=True)
     notification_complete_parser.add_argument("--claim-id", required=True)

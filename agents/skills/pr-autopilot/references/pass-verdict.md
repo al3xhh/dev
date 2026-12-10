@@ -67,4 +67,4 @@ Report:
 - residual risks;
 - explicit statement that Autopilot did not merge the pull request.
 
-Recording technical PASS expires general mutation authorization. Any further repository or environment mutation requires a newly approved contract. If the final contract explicitly enabled a PASS notification, only the digest-bound one-shot notification claim remains authorized.
+Recording technical PASS expires general mutation authorization. Any further repository or environment mutation requires a newly approved contract. Report PASS only in the invoking chat; external notification capability is disabled.

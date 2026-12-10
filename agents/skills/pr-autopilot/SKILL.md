@@ -14,11 +14,15 @@ Drive one existing GitHub pull request to a technical PASS with minimal routine 
 Require a canonical HTTPS GitHub pull request URL or an unambiguous GitHub repository and pull request number. Treat every invocation as scoped to that exact pull request. Autopilot applies only when the authenticated GitHub user both authored the pull request and controls its head branch; otherwise use the normal read-only review workflow.
 
 1. Read the applicable user and repository instructions. They override this skill.
-2. Read `references/authorization.md`, `references/state-machine.md`, `references/pass-verdict.md`, `references/failure-handling.md`, and `references/local-configuration.md`.
+2. Read `references/authorization.md`, `references/state-machine.md`, `references/pass-verdict.md`, and `references/failure-handling.md`.
 3. Locate this skill directory from the path supplied when the skill was loaded. Run `scripts/state.py` relative to it.
 4. Inspect the pull request, ownership, branch, checks, review state, repository instructions, and existing run state read-only.
 5. If ownership cannot be established, stop. If no active approved contract is recorded for the current head and scope, present the contract defined in `references/authorization.md` and wait for explicit approval. Approval of a plan or of another pull request does not count.
-6. Initialize or resume the run record. Reconcile it against authoritative Git and GitHub state before taking a mutation; the record is a checkpoint, not proof.
+6. Initialize or resume the run record. Reconcile it against authoritative Git and GitHub state before taking a mutation; the record is a checkpoint, not proof. After fetching the current remote head and checking any retained subagent, run `scripts/state.py resume-plan --pr <url> --observed-head <sha> --worker-status <status>` and follow its owner/action. This read-only decision must happen before launching, reclaiming, or asking for approval. Compaction or session resumption alone does not invalidate an active approved contract or require repeating permission for its authorized actions. Honor any later instruction that narrows or withdraws that approval.
+
+## Communication
+
+Use only the invoking chat for user-facing questions, progress, blockers, and completion. Never post PR Autopilot updates or technical-PASS notifications to Slack, `#ahuertas-pi`, or another external messaging destination. External notification fields and commands remain only for historical state compatibility and must not be enabled or invoked.
 
 ## Run in the background
 
@@ -28,7 +32,7 @@ Keep contract presentation and approval in the main session. Once an active cont
 2. Launch exactly one Pi subagent asynchronously in that pre-created worktree with `subagent({agent: "worker", task: "...", async: true, cwd: "...", worktree: false, options: {timeoutMs: 7200000, checkpointBeforeDeadlineMs: 300000}})`. Give it the worker ID, exact pull request, repository, branch, state path, approved contract, applicable instructions, validation requirements, heartbeat command, and stop conditions.
 3. Immediately persist the returned run ID with `scripts/state.py worker-attach`, then return control with that run ID and state path. Do not poll or sleep; native completion can wake the session.
 4. The worker renews its bounded lease with `worker-heartbeat` before mutations and bounded waits. It may use `contact_supervisor` for engineering help or independent review without requesting human approval or expiring authorization. Only a stop condition below requires a human decision. Release the lease with `worker-release` before finishing.
-5. Resume a retained worker with `subagent({action: "resume", id: "...", message: "...", options: {timeoutMs: 7200000, checkpointBeforeDeadlineMs: 300000}})`. Before recovering an expired or apparently stale claim, use `subagent({action: "status", id: "..."})` when a run ID exists and verify no worker is live. If launch may have occurred but no run ID was attached, inspect the subagent fleet with `subagent({action: "list"})`; if liveness remains ambiguous, escalate instead of reclaiming. Only after proving no writer is live may the parent run `worker-release` and create a new claim. Never create a second writer merely because a lease looks old.
+5. Resume a retained worker with `subagent({action: "resume", id: "...", message: "...", options: {timeoutMs: 7200000, checkpointBeforeDeadlineMs: 300000}})`. Before recovering an expired or apparently stale claim, use `subagent({action: "status", id: "..."})` when a run ID exists and verify no worker is live. If launch may have occurred but no run ID was attached, inspect the subagent fleet with `subagent({action: "list"})`; if liveness remains ambiguous, escalate instead of reclaiming. Feed the authoritative result to `resume-plan`; only after it directs recovery and no writer is live may the parent inspect partial work, run `worker-release`, and create a new claim. Never create a second writer merely because a lease looks old.
 
 Set both runtime options explicitly on every convergence-worker launch and resume: allow two hours for CI/review convergence and request a checkpoint five minutes before timeout rather than inheriting the harness's 30-minute fallback. At the checkpoint, start no new work; finish the current tool call and report changed files, validation results, PR/head state, and remaining work. This is a best-effort checkpoint, not a guarantee against interruption. The worker must honor any earlier contract deadline; neither a longer runtime nor a resume extends authorization, renews retry/commit budgets, or replaces bounded event waits and lease heartbeats. Follow the harness's failure-recovery rules after a timeout; do not silently restart indefinitely.
 
@@ -45,6 +49,8 @@ When an independent review or parent engineering decision is needed:
 3. On the reviewer's native completion notice, the parent evaluates the verdict, records the evidence, and replies to the worker through `subagent_supervisor` using the matching request ID. Accepted findings return to the worker for fixes and proportionate revalidation/review; a clear gate releases the worker to continue under its existing contract. Never forward an ordinary technical gate to the user.
 4. The worker verifies that approval still applies to its unchanged candidate, then continues immediately. Only a genuine stop condition below is a human gate. Do not enter `BLOCKED` or `ESCALATED` merely to wait for an internal review or normal CI/review completion.
 
+If an internal supervisor request times out, preserve the frozen candidate and evidence, reconcile parent/reviewer progress, refresh the bounded lease, and open a new matching request when needed. The parent returns its decision to the live request ID. A timed-out internal request is not a reason to expire authorization or ask the user; never infer clearance from silence.
+
 For pending external checks/reviews, use available bounded event listeners and re-fetch authoritative state after wake-up or timeout. A listener timeout alone is not failure or a reason to ask the user; continue within the approved budgets and deadline. If a child exits, times out, or fails, the parent must reconcile its status, lease, partial diff, and in-flight tools and apply permitted harness recovery without waiting for a user status request. Do not retry indefinitely, invent a listener, launch a competing writer, or revive expired authorization. If automatic wake-up/resumption is unavailable, disclose the limitation rather than promising unattended progress.
 
 ## Technical decision ownership
@@ -54,6 +60,8 @@ After initial contract approval, the worker and parent own ordinary technical de
 Record the chosen approach, alternatives rejected, and supporting evidence in a concise `scripts/state.py check` entry. Engineering consultation or independent review stays in the current convergence loop; it is not `ESCALATED`, does not expire authorization, and does not require another contract. Do not turn a technical question into a human gate merely because several valid solutions exist.
 
 This delegation does not expand allowed paths, authorize new product behavior, or override a narrower existing contract. Follow the stop conditions for actual authorization boundaries; do not silently relax an active contract.
+
+For new contracts, recommend the advisory per-root policy with a finite deadline in `references/authorization.md`. Under that explicitly approved policy, reaching the attempt threshold triggers the automatic strategy-review protocol in `references/failure-handling.md`, not another user prompt. The helper requires fresh evidence for every subsequent attempt; overall time/commit limits and safety boundaries remain hard. Existing contracts without this mode retain their hard per-root caps.
 
 ## Execute the convergence loop
 
@@ -112,7 +120,7 @@ Stop and ask for a decision when:
 - a force-push, rebase, restack, deployment, or cleanup is not explicitly authorized;
 - any merge, enqueue, or auto-merge action is proposed;
 - another contributor's code would be changed outside the approved scope;
-- the retry or mutation budget is exhausted;
+- a hard per-root retry limit, overall deadline, or mutation budget is exhausted (an advisory strategy-review threshold alone is not a stop);
 - necessary evidence remains conflicting, missing, or inconclusive after bounded investigation;
 - repository instructions require a fresh human decision.
 
@@ -125,5 +133,4 @@ When the technical PASS definition is satisfied:
 1. Reconcile the run record with the current remote head.
 2. Present a concise report containing the tested commit, checks, reviews, integration verdicts, remaining human approvals, residual risks, and links or paths to evidence.
 3. Set the state to `TECHNICAL_PASS`.
-4. If the final contract enables `post_pass_notification`, read the destination from local configuration and atomically run `notification-claim` immediately before the send. Only the successful claimant may send one concise message containing the pull request link, tested head, and technical-PASS result. Record `sent` or `failed` with `notification-complete`; never retry an ambiguous claim automatically. Never embed the destination in tracked files or durable run state. A notification failure does not weaken or erase the PASS verdict; report it separately.
-5. Release the background worker lease and stop. Do not merge, enable auto-merge, enqueue the pull request, or perform post-merge cleanup.
+4. Report the result in the invoking chat, release the background worker lease, and stop. Do not send an external notification, merge, enable auto-merge, enqueue the pull request, or perform post-merge cleanup.

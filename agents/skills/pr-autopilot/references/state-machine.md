@@ -58,19 +58,16 @@ After a fix push, complete `SKILL.md`'s post-push thread checkpoint in `REVIEW_C
 
 Use `scripts/state.py block` to enter `BLOCKED` or `ESCALATED`; it requires and persists a reason, evidence, safe options, and a recommendation. Entering `BLOCKED`, `ESCALATED`, `CANCELLED`, or `TECHNICAL_PASS` expires the authorization. Entering `AWAITING_AUTHORIZATION` archives any prior authorization and criterion evidence. Criterion verdicts are bound to the approved contract digest and cannot satisfy another contract, even when IDs and head revisions match.
 
-The helper enforces the contract's per-root-cause attempt limit, fix-commit limit, and strict RFC 3339 wall-clock deadline. Its background-worker claim records one worker ID, worktree, attached run ID, and bounded renewable lease; a second invocation must resume that worker rather than launch another writer. The helper never replaces an expired claim automatically. Recover one only after checking that the attached run is no longer live; an unattached claim requires fleet inspection and escalation when liveness remains ambiguous, followed by an explicit release before reclaiming. Attempts require evidence, and each fix commit must be recorded with the `commit` command. It refuses to overwrite an existing run record or replace an approval for the same request. Expired authorization remains in history for auditability but cannot authorize another transition into work.
+The helper enforces the contract's hard fix-commit limit and strict RFC 3339 wall-clock deadline. Per-root attempts use the approved `budgets.attempt_limit_mode`: omitted or `hard` preserves the hard cap; `advisory` requires a finite deadline and fresh internal strategy review before every attempt beyond the threshold. Those internal gates stay in the active convergence state; they do not expire approval or reset attempts. The passed `retry-strategy-<root-key>-<next-attempt-number>` check must fall after the previous attempt and no later than the consuming attempt, and match the attempted head and contract. Its snapshot is required on load according to that attempt's historical contract, not a later replacement's policy; cumulative ordinals cannot be reset to evade the threshold. See `failure-handling.md` for the automatic parent protocol. Its background-worker claim records one worker ID, worktree, attached run ID, and bounded renewable lease; a second invocation must resume that worker rather than launch another writer. The helper never replaces an expired claim automatically. Recover one only after checking that the attached run is no longer live; an unattached claim requires fleet inspection and escalation when liveness remains ambiguous, followed by an explicit release before reclaiming. Attempts require evidence, and each fix commit must be recorded with the `commit` command. It refuses to overwrite an existing run record or replace an approval for the same request. Expired authorization remains in history for auditability but cannot authorize another transition into work.
 
 ## Resume rules
 
 On resume, treat local state as potentially stale:
 
-- fetch the pull request and remote branch;
-- compare stored and current head commits;
-- verify ownership and head-branch control again;
-- enumerate current checks and review threads;
-- verify whether recorded evidence applies to the current head;
-- invalidate stale PASS or test evidence;
-- preserve prior attempts and evidence as history;
-- obtain a new contract if the prior authorization expired.
+1. Fetch the pull request and remote branch, verify ownership and head-branch control, and capture the authoritative remote head.
+2. If a worker claim has a run ID, inspect that retained subagent. If launch may have happened without an attached run ID, inspect the subagent fleet. Do not infer liveness from the lease timestamp alone.
+3. Run `scripts/state.py resume-plan --pr <url> --observed-head <sha> --worker-status <unknown|running|finished|failed|not_found>`. It is read-only and returns one owner/action: reuse a live worker, inspect ambiguous liveness, reconcile a changed head or finished worker, launch when no worker owns the run, report an existing PASS, or request human authorization only when the prior run stopped or authorization is absent/expired.
+4. Follow that action before mutating state. For finished workers, inspect partial diffs, pushes, thread actions, and in-flight tools before explicitly releasing the claim. For changed heads, reconcile remote mutations and invalidate stale candidate-bound evidence before continuing.
+5. Enumerate current checks and review threads, preserve prior attempts/evidence as history, and verify which evidence still applies to the current head.
 
-Never repeat a mutation solely because the state record says it was planned. Verify whether it already happened.
+Never repeat a mutation solely because the state record says it was planned. Verify whether it already happened. Compaction, a parent restart, a listener timeout, or a finished child does not by itself require another user prompt when the contract remains active.

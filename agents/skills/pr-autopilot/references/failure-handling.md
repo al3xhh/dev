@@ -32,11 +32,24 @@ Do not classify a failure as infrastructure or flaky from a truncated log, resem
 
 ## Retry budget
 
-The authorization contract sets positive limits for attempts per root-cause key and total fix commits, plus an optional timezone-qualified RFC 3339 deadline. Record every attempt and fix commit with the state helper; it rejects actions beyond those budgets. A retry without a code change still counts when it consumes a remote or integration run.
+Record every attempt and fix commit with the state helper. A retry without a code change still counts when it consumes a remote or integration run. Total fix commits and the approved RFC 3339 deadline remain hard limits.
+
+`budgets.attempt_limit_mode` selects the per-root policy:
+
+- `hard` (also the default when omitted): `attempts_per_root_cause` is a hard limit; an additional attempt requires human approval of a replacement contract.
+- `advisory`: that number is a strategy-review threshold. Reaching it does NOT expire authorization or require human approval. A finite overall deadline is required. Before every further attempt on that root, the parent automatically reassesses the evidence, rejected approaches, invariant/matrix gaps, and a materially improved in-scope approach. Repeating the same ineffective patch is not a strategy review. Independent review remains proportionate to risk; no extra agent is required merely to satisfy this gate.
+
+The advisory `attempt` command emits a JSON next action with the required check ID, `retry-strategy-<root-key>-<next-attempt-number>`. The parent uses the existing `check` command after inspecting the strategy artifact:
+
+```sh
+python3 scripts/state.py check --pr "$PR" --id "$CHECK_ID" --status passed --head "$HEAD" --summary "Reassessed the failure class and selected the evidence-backed next approach." --evidence "$STRATEGY_ARTIFACT"
+```
+
+The artifact records the root, next attempt number, head/candidate, contract digest, failed approaches, counterexamples, selected change and validation plan. The check must follow the previous attempt, occur no later than its consuming attempt, and match the next root/attempt ID, current attempt head, and active contract. Then retry `attempt` with the original root key. The helper snapshots the passed check into the attempt so later check updates cannot erase the decision's evidence. Loading state requires that snapshot whenever the attempt's own historical contract required one, even after a replacement contract changes the threshold or mode. A missing or stale check requests an **internal** review, not a human budget escalation; keep the active convergence state, refresh the lease, and complete that gate automatically. Caller-supplied evidence is not automated attestation that a strategy is sound.
 
 Escalate when:
 
-- the limit is reached;
+- another attempt would exceed a hard per-root limit, the fix-commit limit is exhausted, or the approved deadline has elapsed;
 - the root cause remains `unknown` after reasonable evidence collection;
 - the proposed fix changes user intent, approved scope/allowed paths, acceptance criteria, dependencies, public contracts, security/privacy/authorization policy, or required checks, or weakens a valid assertion;
 - the failure requires an unapproved environment mutation;

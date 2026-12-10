@@ -27,7 +27,7 @@ permissions:
   reply_to_reviews: true
   resolve_addressed_threads: true
   request_rereview: true
-  post_pass_notification: false
+  post_pass_notification: false # compatibility field; must remain false
   run_integration_tests: false
   mutate_test_environment: false
   force_push: false
@@ -36,8 +36,9 @@ permissions:
   auto_merge: false
 budgets:
   attempts_per_root_cause: 3
+  attempt_limit_mode: advisory
   total_fix_commits: 6
-  wall_clock_deadline: null
+  wall_clock_deadline: "USER_APPROVED_RFC3339_DEADLINE"
 integration:
   required: false
   recipe: null
@@ -49,7 +50,15 @@ always_escalate:
   - new dependencies or public contracts
 ```
 
-The state helper accepts the equivalent JSON object and rejects missing, unknown, empty, or incorrectly typed fields. Every acceptance criterion needs a unique ID, outcome, and evidence definition.
+Replace the illustrative deadline with the user's approved future RFC 3339 timestamp before presenting the contract. The state helper accepts the equivalent JSON object and rejects missing, unknown, empty, or incorrectly typed fields. Every acceptance criterion needs a unique ID, outcome, and evidence definition.
+
+## Retry policy and overall limits
+
+For new contracts, recommend `budgets.attempt_limit_mode: advisory` with a finite `wall_clock_deadline`. `attempts_per_root_cause` is then an internal strategy-review threshold, not a reason to ask the user to raise a cap. Each further attempt requires a fresh, root/attempt/head/contract-bound strategy review handled by the parent under `failure-handling.md`. Keep recording all attempts; no root renaming or history reset.
+
+`attempt_limit_mode: hard` retains a hard per-root limit. Omitting the field also means `hard`, preserving existing contracts and their digests without inserting a default. Hard mode still allows a null deadline for backward compatibility; advisory mode requires a finite RFC 3339 deadline to bound non-commit work. Total fix commits and any approved deadline remain hard limits in both modes. No strategy review can extend them or grant missing permissions.
+
+Changing an existing contract from hard to advisory requires explicit approval of a replacement contract. Installing this feature does not silently relax an active run.
 
 ## Technical decisions included in approval
 
@@ -75,7 +84,7 @@ Before presenting the contract, verify through GitHub that the authenticated use
 - Repository and user instructions can require narrower permissions or fresh approval at any time.
 - Silence, prior routine approvals, or approval of an implementation plan are not Autopilot approval.
 - Blocking, escalation, cancellation, and technical PASS expire general mutation authorization. Resuming repository work afterward requires a new contract approval.
-- When `post_pass_notification` is true, the expired final contract retains only a one-shot terminal notification capability bound to its final-verdict digest. The state helper's atomic claim is required; it authorizes no repository or environment mutation.
+- `post_pass_notification` is a legacy compatibility field and must remain `false`. Autopilot reports only in the invoking chat; the state helper rejects new contracts that enable external notifications.
 
 ## Unconditional prohibitions
 
@@ -83,9 +92,10 @@ PR Autopilot never:
 
 - merges, enqueues, or enables auto-merge;
 - operates unless the authenticated user both authored the pull request and controls its head branch;
+- posts progress, blockers, approval requests, or technical-PASS notifications to Slack or another external messaging destination;
 - stores credentials, authenticated URLs, tokens, or raw sensitive data in state.
 
-A contract that attempts to enable one of these actions is invalid. The only post-PASS exception is the digest-bound, at-most-once notification claim described above.
+A contract that attempts to enable one of these actions or external PASS notifications is invalid.
 
 ## Default prohibitions
 
@@ -96,8 +106,7 @@ Unless the contract explicitly says otherwise, never:
 - delete branches, worktrees, artifacts, or test data;
 - modify files outside the allowed scope;
 - change dependencies, public interfaces, security policy, or CI policy;
-- publish comments unrelated to addressing the pull request;
-- post a technical-PASS notification unless `post_pass_notification` is true and a local destination is configured.
+- publish comments unrelated to addressing the pull request.
 
 ## Expiration
 

@@ -1014,75 +1014,342 @@ class StateTest(unittest.TestCase):
         )
         self.assertEqual("worker-2", self.state()["worker_claim"]["worker_id"])
 
-    def test_pass_notification_is_authorized_and_at_most_once(self):
-        contract = self.contract()
-        contract["permissions"]["post_pass_notification"] = True
-        self.enter_final_verify(contract)
-        verdict_path = self.write_json("verdict.json", self.verdict())
-        self.run_state("pass", "--pr", PR, "--head", "abc123", "--verdict", str(verdict_path))
-        self.run_state(
-            "notification-claim", "--pr", PR, "--claim-id", "notification-1"
+    def test_resume_plan_reconciles_head_before_entering_approved_work(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        matching = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123").stdout
         )
-        duplicate = self.run_state(
-            "notification-claim",
-            "--pr",
-            PR,
-            "--claim-id",
-            "notification-2",
-            succeeds=False,
+        changed = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "def456").stdout
         )
-        self.assertIn("already been claimed", duplicate.stderr)
-        self.run_state(
-            "notification-complete",
-            "--pr",
-            PR,
-            "--claim-id",
-            "notification-1",
-            "--status",
-            "sent",
-            "--summary",
-            "Technical PASS notification sent.",
-        )
-        value = self.state()
-        self.assertEqual("sent", value["pass_notification"]["status"])
         self.assertEqual(
-            value["final_verdict"]["verdict_digest"], value["pass_notification"]["verdict_digest"]
+            {"owner": "parent", "action": "enter_local_verify"},
+            {key: matching[key] for key in ("owner", "action")},
         )
-        self.assertNotIn("destination", value["pass_notification"])
-        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
-        tampered = copy.deepcopy(value)
-        tampered["pass_notification"]["verdict_digest"] = "unknown"
-        state_path.write_text(json.dumps(tampered), encoding="utf-8")
-        rejected = self.run_state("show", "--pr", PR, succeeds=False)
-        self.assertIn("verdict_digest is unknown", rejected.stderr)
-        state_path.write_text(json.dumps(value), encoding="utf-8")
-        repeated = self.run_state(
-            "notification-complete",
-            "--pr",
-            PR,
-            "--claim-id",
-            "notification-1",
-            "--status",
-            "sent",
-            "--summary",
-            "Do not send twice.",
-            succeeds=False,
+        self.assertEqual(
+            {
+                "owner": "parent",
+                "action": "reconcile_changed_head",
+                "stored_head": "abc123",
+                "observed_head": "def456",
+            },
+            {key: changed[key] for key in ("owner", "action", "stored_head", "observed_head")},
         )
-        self.assertIn("already complete", repeated.stderr)
+
+    def test_resume_plan_launches_worker_without_human_interruption(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
         self.run_state(
             "transition",
             "--pr",
             PR,
             "--state",
-            "PREFLIGHT",
+            "LOCAL_VERIFY",
             "--next-action",
-            "Reconcile another revision.",
+            "Run repository checks.",
         )
-        reconciled = self.state()
-        self.assertIsNone(reconciled["pass_notification"])
-        self.assertEqual("sent", reconciled["notification_history"][0]["status"])
+        result = self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123")
+        plan = json.loads(result.stdout)
+        self.assertEqual("parent", plan["owner"])
+        self.assertEqual("claim_and_launch_worker", plan["action"])
+        self.assertTrue(plan["authorization_active"])
 
-    def test_pass_notification_requires_contract_permission(self):
+    def test_resume_plan_reconciles_a_changed_remote_head_first(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "LOCAL_VERIFY",
+            "--next-action",
+            "Run repository checks.",
+        )
+        result = self.run_state("resume-plan", "--pr", PR, "--observed-head", "def456")
+        plan = json.loads(result.stdout)
+        self.assertEqual("parent", plan["owner"])
+        self.assertEqual("reconcile_changed_head", plan["action"])
+
+    def test_resume_plan_reuses_a_live_attached_worker(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "LOCAL_VERIFY",
+            "--next-action",
+            "Run repository checks.",
+        )
+        self.run_state(
+            "worker-claim",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--worktree",
+            "/tmp/worktree",
+            "--lease-seconds",
+            "300",
+        )
+        self.run_state(
+            "worker-attach",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--run-id",
+            "run-1",
+        )
+        result = self.run_state(
+            "resume-plan",
+            "--pr",
+            PR,
+            "--observed-head",
+            "abc123",
+            "--worker-status",
+            "running",
+        )
+        plan = json.loads(result.stdout)
+        self.assertEqual("parent", plan["owner"])
+        self.assertEqual("resume_or_wait_existing_worker", plan["action"])
+        self.assertEqual("worker-1", plan["worker"]["worker_id"])
+
+    def test_resume_plan_assigns_changed_head_to_live_worker(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "LOCAL_VERIFY",
+            "--next-action",
+            "Run repository checks.",
+        )
+        self.run_state(
+            "worker-claim",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--worktree",
+            "/tmp/worktree",
+            "--lease-seconds",
+            "300",
+        )
+        self.run_state(
+            "worker-attach",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--run-id",
+            "run-1",
+        )
+        result = self.run_state(
+            "resume-plan",
+            "--pr",
+            PR,
+            "--observed-head",
+            "def456",
+            "--worker-status",
+            "running",
+        )
+        plan = json.loads(result.stdout)
+        self.assertEqual("parent", plan["owner"])
+        self.assertEqual("resume_worker_for_changed_head", plan["action"])
+
+    def test_resume_plan_requests_human_only_without_authorization(self):
+        self.initialize()
+        result = self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123")
+        plan = json.loads(result.stdout)
+        self.assertEqual(
+            {"owner": "human", "action": "request_authorization", "authorization_active": False},
+            {key: plan[key] for key in ("owner", "action", "authorization_active")},
+        )
+
+    def test_resume_plan_never_reports_pass_for_a_changed_head(self):
+        self.enter_final_verify()
+        verdict_path = self.write_json("verdict.json", self.verdict())
+        self.run_state("pass", "--pr", PR, "--head", "abc123", "--verdict", str(verdict_path))
+
+        matching = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123").stdout
+        )
+        changed = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "def456").stdout
+        )
+        self.assertEqual(
+            {"owner": "parent", "action": "report_technical_pass", "stored_head": "abc123"},
+            {key: matching[key] for key in ("owner", "action", "stored_head")},
+        )
+        self.assertEqual(
+            {
+                "owner": "parent",
+                "action": "reconcile_terminal_changed_head",
+                "stored_head": "abc123",
+                "observed_head": "def456",
+            },
+            {key: changed[key] for key in ("owner", "action", "stored_head", "observed_head")},
+        )
+
+    def test_resume_plan_preserves_explicit_stop_states(self):
+        for index, state in enumerate(("BLOCKED", "ESCALATED", "CANCELLED"), start=200):
+            pr = f"https://github.com/owner/repository/pull/{index}"
+            self.run_state("init", "--pr", pr, "--head", "abc123")
+            if state == "CANCELLED":
+                self.run_state(
+                    "transition",
+                    "--pr",
+                    pr,
+                    "--state",
+                    state,
+                    "--next-action",
+                    "Stop.",
+                )
+            else:
+                self.run_state(
+                    "block",
+                    "--pr",
+                    pr,
+                    "--kind",
+                    state,
+                    "--reason",
+                    "A decision is required.",
+                    "--evidence",
+                    "evidence://stop",
+                    "--option",
+                    "Keep stopped.",
+                    "--recommendation",
+                    "Review the stop record.",
+                    "--next-action",
+                    "Wait for a decision.",
+                )
+            plan = json.loads(
+                self.run_state("resume-plan", "--pr", pr, "--observed-head", "abc123").stdout
+            )
+            self.assertEqual(
+                {"state": state, "owner": "human", "action": "review_stop_record"},
+                {key: plan[key] for key in ("state", "owner", "action")},
+            )
+
+    def test_resume_plan_detects_an_elapsed_contract_deadline(self):
+        self.initialize()
+        self.await_authorization()
+        contract = self.contract()
+        contract["budgets"]["wall_clock_deadline"] = "2000-01-01T00:00:00Z"
+        self.authorize(contract)
+        plan = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123").stdout
+        )
+        self.assertEqual(
+            {"owner": "human", "action": "request_authorization", "authorization_active": False},
+            {key: plan[key] for key in ("owner", "action", "authorization_active")},
+        )
+        self.assertIn("deadline", plan["reason"])
+
+    def test_resume_plan_covers_worker_recovery_states(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "LOCAL_VERIFY",
+            "--next-action",
+            "Run repository checks.",
+        )
+        self.run_state(
+            "worker-claim",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--worktree",
+            "/tmp/worktree",
+            "--lease-seconds",
+            "300",
+        )
+        unattached = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123").stdout
+        )
+        self.assertEqual("inspect_subagent_fleet", unattached["action"])
+
+        self.run_state(
+            "worker-attach",
+            "--pr",
+            PR,
+            "--worker-id",
+            "worker-1",
+            "--run-id",
+            "run-1",
+        )
+        unknown = json.loads(
+            self.run_state("resume-plan", "--pr", PR, "--observed-head", "abc123").stdout
+        )
+        self.assertEqual("inspect_worker_status", unknown["action"])
+        for status in ("finished", "failed", "not_found"):
+            plan = json.loads(
+                self.run_state(
+                    "resume-plan",
+                    "--pr",
+                    PR,
+                    "--observed-head",
+                    "abc123",
+                    "--worker-status",
+                    status,
+                ).stdout
+            )
+            self.assertEqual(
+                {"owner": "parent", "action": "reconcile_finished_worker"},
+                {key: plan[key] for key in ("owner", "action")},
+            )
+            self.assertIn(status, plan["reason"])
+
+        path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        value = json.loads(path.read_text(encoding="utf-8"))
+        value["worker_claim"]["expires_at"] = "2000-01-01T00:00:00Z"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        running = json.loads(
+            self.run_state(
+                "resume-plan",
+                "--pr",
+                PR,
+                "--observed-head",
+                "abc123",
+                "--worker-status",
+                "running",
+            ).stdout
+        )
+        self.assertEqual("resume_or_wait_existing_worker", running["action"])
+        self.assertTrue(running["worker_lease_expired"])
+
+    def test_new_contracts_cannot_enable_external_pass_notifications(self):
+        self.initialize()
+        self.await_authorization()
+        contract = self.contract()
+        contract["permissions"]["post_pass_notification"] = True
+        path = self.write_json("contract.json", contract)
+        rejected = self.run_state(
+            "approve", "--pr", PR, "--contract", str(path), succeeds=False
+        )
+        self.assertIn("post_pass_notification is disabled", rejected.stderr)
+        value = self.state()
+        self.assertIsNone(value["authorization"])
+        self.assertEqual("AWAITING_AUTHORIZATION", value["state"])
+
+    def test_pass_notification_claim_is_disabled(self):
         self.enter_final_verify()
         verdict_path = self.write_json("verdict.json", self.verdict())
         self.run_state("pass", "--pr", PR, "--head", "abc123", "--verdict", str(verdict_path))
@@ -1094,7 +1361,23 @@ class StateTest(unittest.TestCase):
             "notification-1",
             succeeds=False,
         )
-        self.assertIn("does not authorize", rejected.stderr)
+        self.assertIn("report technical PASS in the invoking chat", rejected.stderr)
+        self.assertIsNone(self.state()["pass_notification"])
+
+        completion = self.run_state(
+            "notification-complete",
+            "--pr",
+            PR,
+            "--claim-id",
+            "notification-1",
+            "--status",
+            "sent",
+            "--summary",
+            "Do not record an external send.",
+            succeeds=False,
+        )
+        self.assertIn("historical notification state is read-only", completion.stderr)
+        self.assertIsNone(self.state()["pass_notification"])
 
     def test_rejects_blank_evidence(self):
         self.initialize()
@@ -1287,6 +1570,453 @@ class StateTest(unittest.TestCase):
         state_path.write_text(json.dumps(mismatched), encoding="utf-8")
         rejected = self.run_state("show", "--pr", PR, succeeds=False)
         self.assertIn("requires only unresolved matching blockers", rejected.stderr)
+
+    def start_retry_run(self, mode="advisory", deadline_seconds=3600):
+        self.initialize()
+        self.await_authorization()
+        contract = self.contract()
+        contract["budgets"].update(
+            attempts_per_root_cause=1,
+            total_fix_commits=1,
+            attempt_limit_mode=mode,
+            wall_clock_deadline=(
+                (
+                    dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=deadline_seconds)
+                ).isoformat()
+                if mode == "advisory"
+                else None
+            ),
+        )
+        self.authorize(contract)
+        self.run_state(
+            "transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix the failure."
+        )
+        return contract
+
+    def retry_attempt(self, key="parser", succeeds=True):
+        return self.run_state(
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            key,
+            "--classification",
+            "implementation",
+            "--outcome",
+            "Apply the evidence-backed approach.",
+            "--evidence",
+            "evidence://failure",
+            succeeds=succeeds,
+        )
+
+    def retry_review(self, number=2, key="parser", status="passed", head="abc123"):
+        return self.run_state(
+            "check",
+            "--pr",
+            PR,
+            "--id",
+            f"retry-strategy-{key}-{number}",
+            "--status",
+            status,
+            "--head",
+            head,
+            "--summary",
+            "Reassessed the invariant and selected a different bounded approach.",
+            "--evidence",
+            "evidence://strategy-model",
+        )
+
+    def test_advisory_threshold_requests_internal_review_without_expiring_authorization(self):
+        self.start_retry_run()
+        result = self.retry_attempt()
+        self.assertEqual(
+            {
+                "action": "strategy_review",
+                "root_cause": "parser",
+                "next_attempt": 2,
+                "check_id": "retry-strategy-parser-2",
+            },
+            json.loads(result.stdout),
+        )
+        original = self.state()
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.assertEqual(original, self.state())
+        self.assertEqual("active", original["authorization"]["status"])
+        self.assertEqual("LOCAL_VERIFY", original["state"])
+
+        for status in ("pending", "failed", "blocked", "inconclusive"):
+            with self.subTest(status=status):
+                self.retry_review(status=status)
+                self.assertIn(
+                    "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+                )
+                self.assertEqual(original["attempts"], self.state()["attempts"])
+        self.retry_review(head="another-head")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        review = self.state()["checks"]["retry-strategy-parser-2"]
+        self.retry_attempt()
+        value = self.state()
+        self.assertEqual([1, 2], [a["number"] for a in value["attempts"]["parser"]])
+        self.assertEqual(
+            {"check_id": "retry-strategy-parser-2", "check": review},
+            value["attempts"]["parser"][1]["strategy_review"],
+        )
+        self.retry_review(status="failed")
+        self.assertEqual(review, self.state()["attempts"]["parser"][1]["strategy_review"]["check"])
+        self.assertIn("retry-strategy-parser-3", self.retry_attempt(succeeds=False).stderr)
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertEqual([1, 2, 3], [a["number"] for a in self.state()["attempts"]["parser"]])
+        self.retry_attempt(key="another-root")
+        self.assertIn(
+            "retry-strategy-another-root-2",
+            self.retry_attempt(key="another-root", succeeds=False).stderr,
+        )
+
+    def test_advisory_review_cannot_be_preapproved_or_reused(self):
+        self.start_retry_run()
+        self.retry_review()
+        self.retry_attempt()
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.retry_review()
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.assertEqual(2, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_review_is_bound_to_root_head_and_contract(self):
+        contract = self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review(key="another-root")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        old_digest = self.state()["authorization"]["contract_digest"]
+        self.run_state(
+            "block",
+            "--pr",
+            PR,
+            "--kind",
+            "ESCALATED",
+            "--reason",
+            "Scope decision.",
+            "--evidence",
+            "evidence://decision",
+            "--option",
+            "Renew.",
+            "--recommendation",
+            "Renew within the same bounds.",
+            "--next-action",
+            "Wait.",
+        )
+        self.run_state(
+            "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+        )
+        self.await_authorization()
+        contract["scope"]["summary"] = "Renewed focused fix."
+        self.authorize(contract)
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.retry_review()
+        self.retry_attempt()
+        attempts = self.state()["attempts"]["parser"]
+        self.assertEqual(old_digest, attempts[0]["authorization_digest"])
+        self.assertNotEqual(old_digest, attempts[1]["authorization_digest"])
+        self.assertEqual(2, attempts[1]["number"])
+
+    def test_advisory_review_cannot_override_the_current_run_head(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.run_state(
+            "transition",
+            "--pr",
+            PR,
+            "--state",
+            "CI_CONVERGENCE",
+            "--head",
+            "def456",
+            "--next-action",
+            "Check the new head.",
+        )
+        rejected = self.run_state(
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            "parser",
+            "--classification",
+            "implementation",
+            "--head",
+            "abc123",
+            "--outcome",
+            "Use the stale head.",
+            "--evidence",
+            "evidence://stale",
+            succeeds=False,
+        )
+        self.assertIn("internal strategy review required", rejected.stderr)
+        self.assertEqual(1, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_mode_preserves_deadline_on_reviewed_attempt(self):
+        contract = self.start_retry_run(deadline_seconds=2)
+        self.retry_attempt()
+        self.retry_review()
+        deadline = dt.datetime.fromisoformat(contract["budgets"]["wall_clock_deadline"])
+        time.sleep(max(0, (deadline - dt.datetime.now(dt.timezone.utc)).total_seconds()) + 0.05)
+        rejected = self.retry_attempt(succeeds=False)
+        self.assertIn("deadline has passed", rejected.stderr)
+        value = self.state()
+        self.assertEqual("expired", value["authorization"]["status"])
+        self.assertEqual(1, len(value["attempts"]["parser"]))
+
+    def test_concurrent_advisory_attempts_cannot_reuse_one_review(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        arguments = [
+            sys.executable,
+            str(SCRIPT),
+            "attempt",
+            "--pr",
+            PR,
+            "--key",
+            "parser",
+            "--classification",
+            "implementation",
+            "--outcome",
+            "Apply the new approach.",
+            "--evidence",
+            "evidence://strategy",
+        ]
+        processes = [
+            subprocess.Popen(
+                arguments,
+                env=self.environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            for _ in range(2)
+        ]
+        results = [process.communicate(timeout=10) for process in processes]
+        self.assertEqual([0, 2], sorted(process.returncode for process in processes))
+        self.assertTrue(any("retry-strategy-parser-3" in stderr for _, stderr in results))
+        self.assertEqual([1, 2], [a["number"] for a in self.state()["attempts"]["parser"]])
+
+    def test_explicit_hard_mode_still_rejects_reviewed_extra_attempt(self):
+        self.start_retry_run(mode="hard")
+        self.retry_attempt()
+        self.retry_review()
+        self.assertIn("attempt budget exhausted", self.retry_attempt(succeeds=False).stderr)
+        self.assertEqual(1, len(self.state()["attempts"]["parser"]))
+
+    def test_advisory_mode_preserves_commit_limit(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        self.run_state("commit", "--pr", PR, "--sha", "def456", "--summary", "Fix.")
+        rejected = self.run_state(
+            "commit", "--pr", PR, "--sha", "def789", "--summary", "Another fix.", succeeds=False
+        )
+        self.assertIn("fix-commit budget exhausted", rejected.stderr)
+        self.assertEqual(["def456"], [c["sha"] for c in self.state()["fix_commits"]])
+
+    def test_rejects_invalid_retry_mode_and_unbounded_advisory_contract(self):
+        self.initialize()
+        self.await_authorization()
+        original = self.state()
+        cases = [None, True, 1, "soft", [], {}]
+        for mode in cases:
+            with self.subTest(mode=mode):
+                contract = self.contract()
+                contract["budgets"]["attempt_limit_mode"] = mode
+                path = self.write_json("invalid-contract.json", contract)
+                rejected = self.run_state(
+                    "approve", "--pr", PR, "--contract", str(path), succeeds=False
+                )
+                self.assertIn("attempt_limit_mode", rejected.stderr)
+                self.assertNotIn("Traceback", rejected.stderr)
+                self.assertEqual(original, self.state())
+        contract = self.contract()
+        contract["budgets"]["attempt_limit_mode"] = "advisory"
+        path = self.write_json("unbounded-contract.json", contract)
+        rejected = self.run_state("approve", "--pr", PR, "--contract", str(path), succeeds=False)
+        self.assertIn("requires a wall-clock deadline", rejected.stderr)
+        self.assertEqual(original, self.state())
+
+    def test_requires_snapshot_under_each_attempts_historical_contract(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        for context in ("current", "archived"):
+            with self.subTest(context=context):
+                clean = self.state()
+                try:
+                    value = copy.deepcopy(clean)
+                    del value["attempts"]["parser"][1]["strategy_review"]
+                    state_path.write_text(json.dumps(value), encoding="utf-8")
+                    rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                    self.assertIn("requires a retry strategy review snapshot", rejected.stderr)
+                    value["attempts"]["parser"][1]["number"] = 1
+                    state_path.write_text(json.dumps(value), encoding="utf-8")
+                    rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                    self.assertIn("cumulative ordinal", rejected.stderr)
+                finally:
+                    state_path.write_text(json.dumps(clean), encoding="utf-8")
+                self.assertEqual(clean, self.state())
+            if context == "current":
+                self.run_state(
+                    "block",
+                    "--pr",
+                    PR,
+                    "--kind",
+                    "ESCALATED",
+                    "--reason",
+                    "Scope decision.",
+                    "--evidence",
+                    "evidence://decision",
+                    "--option",
+                    "Renew.",
+                    "--recommendation",
+                    "Renew.",
+                    "--next-action",
+                    "Wait.",
+                )
+                self.run_state(
+                    "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+                )
+                self.await_authorization()
+                contract = self.contract()
+                contract["budgets"]["attempts_per_root_cause"] = 20
+                self.authorize(contract)
+        self.assertNotIn("attempt_limit_mode", self.state()["authorization"]["contract"]["budgets"])
+        self.assertNotIn("strategy_review", self.state()["attempts"]["parser"][0])
+
+    def test_advisory_renewal_preserves_snapshot_free_legacy_attempts(self):
+        self.initialize()
+        self.await_authorization()
+        self.authorize()
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.retry_attempt()
+        self.retry_attempt()
+        original_attempts = self.state()["attempts"]
+        self.run_state(
+            "block",
+            "--pr",
+            PR,
+            "--kind",
+            "ESCALATED",
+            "--reason",
+            "Policy decision.",
+            "--evidence",
+            "evidence://decision",
+            "--option",
+            "Renew.",
+            "--recommendation",
+            "Renew.",
+            "--next-action",
+            "Wait.",
+        )
+        self.run_state(
+            "transition", "--pr", PR, "--state", "PREFLIGHT", "--next-action", "Reconcile."
+        )
+        self.await_authorization()
+        contract = self.contract()
+        contract["budgets"].update(
+            attempt_limit_mode="advisory",
+            attempts_per_root_cause=1,
+            wall_clock_deadline=(
+                dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)
+            ).isoformat(),
+        )
+        self.authorize(contract)
+        self.run_state("transition", "--pr", PR, "--state", "LOCAL_VERIFY", "--next-action", "Fix.")
+        self.assertEqual(original_attempts, self.state()["attempts"])
+        self.retry_review(number=3)
+        self.retry_attempt()
+        self.assertEqual([1, 2, 3], [a["number"] for a in self.state()["attempts"]["parser"]])
+
+    def test_strategy_review_must_not_follow_its_consuming_attempt(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        clean = self.state()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        attempt = clean["attempts"]["parser"][1]
+        consuming_at = dt.datetime.fromisoformat(attempt["recorded_at"].replace("Z", "+00:00"))
+        for stamp in (
+            (consuming_at + dt.timedelta(microseconds=1)).isoformat(),
+            "2999-01-01T00:00:00Z",
+        ):
+            with self.subTest(stamp=stamp):
+                value = copy.deepcopy(clean)
+                value["attempts"]["parser"][1]["strategy_review"]["check"]["recorded_at"] = stamp
+                state_path.write_text(json.dumps(value), encoding="utf-8")
+                rejected = self.run_state("show", "--pr", PR, succeeds=False)
+                self.assertIn("between the previous and consuming attempts", rejected.stderr)
+        value = copy.deepcopy(clean)
+        value["attempts"]["parser"][1]["strategy_review"]["check"]["recorded_at"] = attempt[
+            "recorded_at"
+        ]
+        state_path.write_text(json.dumps(value), encoding="utf-8")
+        self.assertEqual(value, self.state())
+
+    def test_future_dated_strategy_check_cannot_authorize_an_attempt(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        value = self.state()
+        value["checks"]["retry-strategy-parser-2"]["recorded_at"] = "2999-01-01T00:00:00Z"
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        state_path.write_text(json.dumps(value), encoding="utf-8")
+        self.assertIn(
+            "internal strategy review required", self.retry_attempt(succeeds=False).stderr
+        )
+        self.assertEqual(value, self.state())
+
+    def test_rejects_corrupted_strategy_review_snapshots(self):
+        self.start_retry_run()
+        self.retry_attempt()
+        self.retry_review()
+        self.retry_attempt()
+        clean = self.state()
+        state_path = Path(self.run_state("path", "--pr", PR).stdout.strip())
+        for field, replacement in (
+            ("check_id", "retry-strategy-another-root-2"),
+            ("status", "failed"),
+            ("head", "wrong-head"),
+            ("authorization_digest", "wrong-digest"),
+            ("evidence", []),
+            ("recorded_at", clean["attempts"]["parser"][0]["recorded_at"]),
+        ):
+            with self.subTest(field=field):
+                value = copy.deepcopy(clean)
+                snapshot = value["attempts"]["parser"][1]["strategy_review"]
+                if field == "check_id":
+                    snapshot[field] = replacement
+                else:
+                    snapshot["check"][field] = replacement
+                state_path.write_text(json.dumps(value), encoding="utf-8")
+                self.assertNotEqual(
+                    0, self.run_state("show", "--pr", PR, succeeds=False).returncode
+                )
+        state_path.write_text(json.dumps(clean), encoding="utf-8")
+        self.assertEqual(clean, self.state())
 
     def test_enforces_attempt_and_commit_budgets(self):
         self.initialize()

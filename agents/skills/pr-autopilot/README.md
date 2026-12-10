@@ -33,6 +33,8 @@ The skill first performs read-only discovery and presents an authorization contr
 
 After that initial approval, internal review gates and routine convergence are unattended: the parent dispatches independent reviews, evaluates the candidate-bound verdict, and releases the worker automatically. The user does not need to ask for status, approve each technical gate, or reauthorize actions already permitted by the contract. Only actual authorization boundaries, exhausted budgets, or unresolved blockers require intervention; required human merge approval remains separate from technical PASS. This relies on the harness's native wake-up and supervisor-reply support, not a background listener invented by the skill.
 
+New contracts should use advisory retry thresholds with a finite overall deadline: repeated failures trigger an automatic evidence-backed strategy review, not another user prompt to raise a retry cap. Each further attempt needs a fresh root/attempt/head/contract-bound check, retained with its history. Overall time/commit budgets remain hard. Existing contracts remain hard-capped unless the user explicitly approves a replacement. See [retry policy](references/authorization.md#retry-policy-and-overall-limits).
+
 Before implementation or remediation, maintain a proportionate [correctness model and regression matrix](references/remediation-model.md): supported semantics, identity/collision rules, work bounds, compatibility, and neighboring cases. Required independent reviews challenge these invariants and surrounding code, not only the latest diff. Record candidate-bound coverage with the existing state helper; this is an evidence protocol, not an automated proof of completeness or permission to expand scope or budgets.
 
 Every fix push has a mandatory thread checkpoint before another fix or CI/review wait: reply directly to each finding fixed by that revision, explicitly resolve it where supported and authorized, re-fetch to verify, and record head-bound evidence. Duplicate and outdated threads are included. New unfixed findings stay open but cannot postpone completing already-fixed threads. A fully addressed review round triggers an explicit repository-documented rereview request.
@@ -47,7 +49,7 @@ Run state is stored outside source repositories:
 ${XDG_STATE_HOME:-~/.local/state}/pr-autopilot/
 ```
 
-The included state helper uses atomic writes and file locking:
+The included state helper uses atomic writes and file locking. Its read-only `resume-plan` command combines the current remote head, retained-worker status, authorization, and durable checkpoint into one deterministic recovery action so ordinary restarts do not become user approval gates:
 
 ```sh
 python3 scripts/state.py init \
@@ -56,21 +58,20 @@ python3 scripts/state.py init \
 
 python3 scripts/state.py show \
   --pr https://github.com/owner/repository/pull/123
+
+python3 scripts/state.py resume-plan \
+  --pr https://github.com/owner/repository/pull/123 \
+  --observed-head HEAD_COMMIT \
+  --worker-status unknown
 ```
 
-Run `python3 scripts/state.py --help` for all commands.
+Run `python3 scripts/state.py --help` for all commands. The helper records caller-supplied evidence and enforces local guards; it is not a scheduler or an automatic attestor of engineering judgment. Internal strategy reviews and supervisor-timeout recovery are owned by the parent/worker protocol, not a new background service.
 
 State files may contain repository and pull-request metadata. They must not contain credentials, tokens, raw private logs, or sensitive payloads.
 
-## Local notification destination
+## Communication
 
-An optional technical-PASS notification destination can be stored only in:
-
-```text
-~/.config/pr-autopilot/config.json
-```
-
-See `references/local-configuration.md`. The destination is deliberately excluded from tracked files and run state, and a notification still requires explicit contract authorization.
+PR Autopilot communicates with the user only in the invoking chat. It does not post progress, approval requests, blockers, or technical-PASS notifications to Slack, `#ahuertas-pi`, or another external messaging destination. The legacy notification state fields remain readable for backward compatibility, but new contracts cannot enable them and notification claims are rejected.
 
 ## Test
 
