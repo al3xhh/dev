@@ -28,7 +28,7 @@ Do not classify a failure as infrastructure or flaky from a truncated log, resem
 6. Run the directly affected check and one proportionate blast-radius check. Verify fixtures exercise the intended branch and record which matrix rows the evidence proves; use authoritative semantics rather than duplicating an unverified production assumption in the expected value.
 7. Commit and push only when both pass and the contract permits it.
 8. Complete `SKILL.md`'s mandatory post-push thread checkpoint: direct replies, explicit resolution where supported and authorized, re-fetch verification, and durable evidence for every finding fixed by that push. Do this before another fix or external wait, even if a new finding has arrived.
-9. Once all findings in the current round are addressed, explicitly request the repository's documented rereview, then observe the new remote result before declaring remediation successful.
+9. Once all findings in the current round are addressed, do not request a rereview manually. Wait for the automatic review comments and checks on the pushed head, using bounded event waits and authoritative re-fetches before declaring remediation successful.
 
 ## Retry budget
 

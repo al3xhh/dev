@@ -26,7 +26,7 @@ permissions:
   normal_push: true
   reply_to_reviews: true
   resolve_addressed_threads: true
-  request_rereview: true
+  request_rereview: false
   post_pass_notification: false
   run_integration_tests: false
   mutate_test_environment: false
@@ -55,7 +55,7 @@ The state helper accepts the equivalent JSON object and rejects missing, unknown
 
 The default contract delegates ordinary technical decisions within its existing boundaries to the worker and parent: implementation choices, internal design changes, necessary refactoring, regression tests, and evidence-backed review responses. No separate permission field or state-schema change is needed; these are exercises of `edit_in_scope`, not additional powers. Choose allowed paths broad enough to cover the affected component and its tests without authorizing unrelated code.
 
-Approval also delegates orchestration of those decisions: internal review dispatch and acceptance, engineering handoffs, routine authorized commits/pushes, review-thread handling, rereview requests, and bounded CI/review waits must not depend on another user prompt. The parent owns internal gates and replies to the worker automatically. A missing permission remains a boundary; this delegation does not turn a false permission into a true one.
+Approval also delegates orchestration of those decisions: internal review dispatch and acceptance, engineering handoffs, routine authorized commits/pushes, review-thread handling, and bounded automatic CI/review waits must not depend on another user prompt. The parent owns internal gates and replies to the worker automatically. A missing permission remains a boundary; this delegation does not turn a false permission into a true one. Keep `request_rereview` false: workers wait for automatic reviews and never post `@datadog review` or another manual re-review trigger.
 
 Do not put blanket "design changes", "technical decisions", or "test expectations" in a new contract's escalation list. Distinguish internal engineering work from changes to user intent, public contracts, authorization policy, or required checks. An incorrect fixture or expectation may be corrected when source/specification evidence proves the intended behavior is unchanged; never weaken a valid assertion to obtain PASS.
 

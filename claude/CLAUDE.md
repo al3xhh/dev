@@ -506,10 +506,10 @@ PR adds or edits a skill:
   Autotest) auto-resolve on their own re-scan, but others don't, so verify
   rather than assume either way.
 - Once every thread from the current round is resolved and the fixes are
-  pushed, comment `@datadog review` on the PR to trigger another Autotest
-  pass — don't wait for the next push to be the trigger; an explicit
-  re-review comment after a full round of fixes catches anything the
-  fixes themselves introduced or missed, before a human reviewer looks again.
+  pushed, wait for the automatic review comments and checks on that head.
+  **Never comment `@datadog review` or post another manual re-review trigger.**
+  Re-fetch the PR after a bounded event wait or timeout so comments that arrived
+  before the listener attached are not missed.
 - When asked to fix an issue by pushing a commit directly onto someone
   else's open PR branch (not your own), leave a PR comment immediately
   after pushing summarizing what changed and why — they didn't request

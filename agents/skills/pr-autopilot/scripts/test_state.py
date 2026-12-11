@@ -76,7 +76,7 @@ class StateTest(unittest.TestCase):
                 "normal_push": True,
                 "reply_to_reviews": True,
                 "resolve_addressed_threads": True,
-                "request_rereview": True,
+                "request_rereview": False,
                 "post_pass_notification": False,
                 "run_integration_tests": integration_required,
                 "mutate_test_environment": False,
