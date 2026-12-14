@@ -154,6 +154,11 @@ repo's own CLAUDE.md overrides it.
   review) is skipped for small/medium changes per the above, or if the
   user explicitly says to skip/run it for this task overriding the
   default size call.
+- Immediately after `gh pr create` succeeds, post exactly one PR comment
+  whose entire body is `@datadog review`. This must be the PR's first comment:
+  check existing comments before posting, and if any comment already exists,
+  do not add the trigger later. Never post this trigger again on that PR,
+  including after fixes, pushes, resolved threads, or later review rounds.
 - **Once `gh pr create` succeeds and returns a URL, treat that as a natural
   task boundary** (see **Cost management** below) and recommend the user
   run `/compact` before continuing — there's no tool to trigger compaction
@@ -507,9 +512,10 @@ PR adds or edits a skill:
   rather than assume either way.
 - Once every thread from the current round is resolved and the fixes are
   pushed, wait for the automatic review comments and checks on that head.
-  **Never comment `@datadog review` or post another manual re-review trigger.**
-  Re-fetch the PR after a bounded event wait or timeout so comments that arrived
-  before the listener attached are not missed.
+  The only allowed `@datadog review` trigger is the first PR comment posted
+  immediately after creation (see **Creating PRs** above); never post another
+  manual trigger for a re-review. Re-fetch the PR after a bounded event wait or
+  timeout so comments that arrived before the listener attached are not missed.
 - When asked to fix an issue by pushing a commit directly onto someone
   else's open PR branch (not your own), leave a PR comment immediately
   after pushing summarizing what changed and why — they didn't request
